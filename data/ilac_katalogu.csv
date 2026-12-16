@@ -1,0 +1,3 @@
+ilac_adi,etken_madde,grup,hedef_urun,bekleme_suresi_gun,doz_min,doz_max,doz_birimi,kaynak,not
+TEST-A,test-madde-1,fungisit,domates,7,100,150,g/100 L su,SAHTE,SAHTE VERI - yalnizca gelistirme icin; gercek etiketle degistir
+TEST-B,test-madde-2,insektisit,elma,14,50,75,ml/100 L su,SAHTE,SAHTE VERI - yalnizca gelistirme icin; gercek etiketle degistir

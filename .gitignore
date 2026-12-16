@@ -1,0 +1,19 @@
+# Gizli bilgiler
+.env
+*.key
+credentials*.json
+
+# Python
+__pycache__/
+*.pyc
+venv/
+.venv/
+.ipynb_checkpoints/
+
+# n8n yerel verisi
+n8n_data/
+.n8n/
+
+# Sistem
+.DS_Store
+Thumbs.db
