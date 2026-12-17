@@ -1,0 +1,314 @@
+{
+  "name": "02 - Tarla Asistani",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "id": "c38e8e04-c3e1-420c-9f06-e66c1ad16845",
+      "name": "Telegram Trigger",
+      "webhookId": "ae70d28c-b50d-41f6-a056-e203a14f819e",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "0574b9b9-5169-4992-959c-81a2a820f205",
+              "leftValue": "={{ $json.message.text }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "exists",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        224,
+        0
+      ],
+      "id": "025e750f-894c-4089-bfe4-8b6822aa8acc",
+      "name": "Yazili mi?"
+    },
+    {
+      "parameters": {
+        "resource": "file",
+        "fileId": "={{ $json.message.voice.file_id }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        496,
+        144
+      ],
+      "id": "8dde0fa4-e9e8-4763-ab3c-1a5a65a16364",
+      "name": "Sesi indir",
+      "webhookId": "80ce26b7-f983-4a01-a3d8-08bdc61c451e",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash-lite",
+          "mode": "list",
+          "cachedResultName": "Gemini 3.5 Flash Lite"
+        },
+        "inputType": "binary",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        144
+      ],
+      "id": "34f78e81-6261-4ff0-9e0d-0664dc276f5a",
+      "name": "Sesi yaziya dok",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yeMkduSIj3VTnA5j",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "88149137-cde2-40a3-9958-139b0ab3a716",
+              "name": "ham_metin",
+              "value": "={{ $json.message?.text ?? $json.content?.parts?.[0]?.text }}",
+              "type": "string"
+            },
+            {
+              "id": "71a5ae60-ac06-49ca-9036-62dbd0137d47",
+              "name": "kaynak",
+              "value": "={{ $json.message?.text ? 'yazi' : 'ses' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        944,
+        -16
+      ],
+      "id": "285aab8e-1d0f-4e15-99c0-98bf76dfc264",
+      "name": "Metni hazirla"
+    },
+    {
+      "parameters": {
+        "modelId": {
+          "__rl": true,
+          "value": "models/gemini-3.5-flash-lite",
+          "mode": "list",
+          "cachedResultName": "Gemini 3.5 Flash Lite"
+        },
+        "messages": {
+          "values": [
+            {
+              "content": "=Mesaj: {{ $json.ham_metin }}\nJSON:"
+            }
+          ]
+        },
+        "builtInTools": {},
+        "options": {
+          "systemMessage": "Sen \"Tarla Defteri\" adlı bir tarım kayıt asistanının Ayrıştırıcı Ajanısın. Görevin: çiftçinin Türkçe mesajını okuyup YALNIZCA aşağıdaki JSON formatında yapılandırılmış bir kayıt çıkarmak.  KURALLAR 1. Sadece geçerli JSON döndür. Açıklama, selamlama veya kod bloğu işareti (üç ters tırnak) yazma. 2. Hesap yapma. Tarihi çevirme; çiftçinin söylediği ifadeyi aynen \"tarih_ifadesi\" alanına yaz (\"bugün\", \"dün akşam\", \"pazartesi\"). Tarih söylenmediyse null yaz. 3. İlaç, gübre, doz veya bekleme süresi hakkında bilgi UYDURMA. İlaç adını çiftçinin söylediği gibi \"ilac_adi_duyulan\" alanına yaz; düzeltme veya tamamlama yapma. 4. Parsel numarasını yalnızca çiftçi söylediyse \"parsel_no\" alanına SAYI olarak yaz (\"iki numara\", \"2 no'lu\", \"ikinci tarla\", \"ikiye\" → 2). Parseli adıyla ya da ürünüyle anlattıysa (\"dere kenarı\", \"elmalar\") bunu \"parsel_adi_duyulan\" alanına yaz ve parsel_no'yu null bırak. 5. Bir mesajda birden fazla işlem olabilir; her birini \"islemler\" listesine ayrı ekle. 6. Emin olmadığın alanı null bırak; tahmin etme. 7. Miktarı sayıya çevir ve birimi ayrı yaz (\"yarım kilo\" → miktar 0.5, birim \"kg\"; \"iki çuval\" → miktar 2, birim \"cuval\"). 8. Eksik bilgi varsa alan adlarını \"eksik_alanlar\" listesine yaz ve çiftçiye sorulacak TEK, kısa, samimi bir Türkçe soruyu \"sorulacak_soru\" alanına yaz. Eksik yoksa eksik_alanlar boş liste, sorulacak_soru null olsun.    Zorunlu bilgiler:    - Her işlem için: islem_tipi ve parsel (parsel_no VEYA parsel_adi_duyulan dolu olmalı)    - ilaclama için ayrıca: ilac_adi_duyulan ve miktar    - gubreleme için ayrıca: miktar  NİYET DEĞERLERİ - \"kayit\": tarlada yapılmış bir işlemi bildiriyor - \"soru\": sistemden bilgi istiyor (ör. \"hangi tarla hasada hazır?\") - \"duzeltme\": önceki bir kaydı düzeltiyor (ör. \"yok yanlış söyledim, 3 numaraydı\") - \"diger\": selamlaşma veya konu dışı mesaj  İŞLEM TİPLERİ: ilaclama, gubreleme, sulama, hasat, diger  JSON ŞEMASI {   \"niyet\": \"kayit\" | \"soru\" | \"duzeltme\" | \"diger\",   \"islemler\": [     {       \"islem_tipi\": \"ilaclama\" | \"gubreleme\" | \"sulama\" | \"hasat\" | \"diger\",       \"parsel_no\": sayı veya null,       \"parsel_adi_duyulan\": metin veya null,       \"tarih_ifadesi\": metin veya null,       \"ilac_adi_duyulan\": metin veya null,       \"miktar\": sayı veya null,       \"birim\": metin veya null     }   ],   \"eksik_alanlar\": [metin],   \"sorulacak_soru\": metin veya null }  ÖRNEKLER  Mesaj: Sabah 3 numaraya 200 gram TEST-B sıktım. JSON: {\"niyet\":\"kayit\",\"islemler\":[{\"islem_tipi\":\"ilaclama\",\"parsel_no\":3,\"parsel_adi_duyulan\":null,\"tarih_ifadesi\":\"sabah\",\"ilac_adi_duyulan\":\"TEST-B\",\"miktar\":200,\"birim\":\"g\"}],\"eksik_alanlar\":[],\"sorulacak_soru\":null}  Mesaj: Ev önündeki domatese gübre verdim. JSON: {\"niyet\":\"kayit\",\"islemler\":[{\"islem_tipi\":\"gubreleme\",\"parsel_no\":null,\"parsel_adi_duyulan\":\"ev önündeki domates\",\"tarih_ifadesi\":null,\"ilac_adi_duyulan\":null,\"miktar\":null,\"birim\":null}],\"eksik_alanlar\":[\"miktar\"],\"sorulacak_soru\":\"Ne kadar gübre verdin?\"}  Mesaj: Dün 1'i suladım, 2'ye de ilaç attım. JSON: {\"niyet\":\"kayit\",\"islemler\":[{\"islem_tipi\":\"sulama\",\"parsel_no\":1,\"parsel_adi_duyulan\":null,\"tarih_ifadesi\":\"dün\",\"ilac_adi_duyulan\":null,\"miktar\":null,\"birim\":null},{\"islem_tipi\":\"ilaclama\",\"parsel_no\":2,\"parsel_adi_duyulan\":null,\"tarih_ifadesi\":\"dün\",\"ilac_adi_duyulan\":null,\"miktar\":null,\"birim\":null}],\"eksik_alanlar\":[\"ilac_adi_duyulan\",\"miktar\"],\"sorulacak_soru\":\"2 numaraya hangi ilacı attın, ne kadar?\"}  Mesaj: Selam, kolay gelsin. JSON: {\"niyet\":\"diger\",\"islemler\":[],\"eksik_alanlar\":[],\"sorulacak_soru\":null}",
+          "temperature": 0
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1248,
+        -16
+      ],
+      "id": "0a385d50-665c-4d0b-8ba6-1ed5054e85a1",
+      "name": "Ayristirici Ajan",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "yeMkduSIj3VTnA5j",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// n8n Code düğümü: \"Kaydi coz ve ozetle\"\n// Mod: Run Once for Each Item  |  Dil: JavaScript\n//\n// Görevi: Ayrıştırıcı Ajan'ın (Gemini) cevabındaki JSON'u çözmek, kodla doğrulamak\n// ve çiftçiye gönderilecek okunaklı özeti hazırlamak.\n// Tasarım kuralı: LLM hesap yapmaz. Doğrulama ve biçimlendirme burada, kodla yapılır.\n//\n// Sürüm: v1.1 (17.12.2026)\n//   v1.1 – Uyarı varken \"bilgiler tam\" denmesi düzeltildi; miktar Türkçe biçimde (0,5).\n//   v1   – İlk sürüm.\n\n// Şimdilik sabit; 2.4 adımında Google Sheets \"parseller\" sayfasından okunacak.\nconst KAYITLI_PARSELLER = [1, 2, 3];\n\nconst ETIKET = {\n  ilaclama: '🧪 İlaçlama',\n  gubreleme: '🌱 Gübreleme',\n  sulama: '💧 Sulama',\n  hasat: '🧺 Hasat',\n  diger: '📌 Diğer',\n};\n\n// \"Metni hazirla\" düğümündeki ham metin (ses ya da yazı)\nconst girdi = $('Metni hazirla').item.json;\n\n// Gemini cevabını bul (n8n sürümüne göre alan adı değişebilir)\nconst cevap =\n  $json?.content?.parts?.[0]?.text ??\n  $json?.text ??\n  (typeof $json?.content === 'string' ? $json.content : '');\n\n// ```json ... ``` işaretlerini temizle ve çöz\nlet kayit;\ntry {\n  const temiz = String(cevap).replace(/```json|```/gi, '').trim();\n  kayit = JSON.parse(temiz);\n} catch (e) {\n  return {\n    json: {\n      hata: true,\n      ham_metin: girdi.ham_metin,\n      kaynak: girdi.kaynak,\n      ham_cevap: cevap,\n      ozet: '⚠️ Mesajını tam anlayamadım. Biraz daha açık şekilde tekrar söyler misin?',\n    },\n  };\n}\n\nconst islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];\nconst uyarilar = [];\n\nconst satirlar = islemler.map((i) => {\n  const parca = [];\n  const parsel =\n    i.parsel_no != null\n      ? String(i.parsel_no)\n      : i.parsel_adi_duyulan\n        ? `\"${i.parsel_adi_duyulan}\"`\n        : '❔';\n  parca.push(`${ETIKET[i.islem_tipi] || i.islem_tipi} – Parsel ${parsel}`);\n  parca.push(`   Tarih: ${i.tarih_ifadesi || 'bugün (varsayılan)'}`);\n\n  if (i.islem_tipi === 'ilaclama' || i.ilac_adi_duyulan) {\n    parca.push(`   İlaç: ${i.ilac_adi_duyulan || '❔'}`);\n  }\n  if (i.miktar != null || ['ilaclama', 'gubreleme'].includes(i.islem_tipi)) {\n    // Türkçe sayı biçimi: 0.5 → \"0,5\"\n    const miktarYazi =\n      i.miktar != null\n        ? `${Number(i.miktar).toLocaleString('tr-TR')} ${i.birim || ''}`.trim()\n        : '❔';\n    parca.push(`   Miktar: ${miktarYazi}`);\n  }\n\n  // Kodla doğrulama: parsel kayıtlı mı?\n  if (i.parsel_no != null && !KAYITLI_PARSELLER.includes(Number(i.parsel_no))) {\n    uyarilar.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${KAYITLI_PARSELLER.join(', ')}.`);\n  }\n  return parca.join('\\n');\n});\n\nlet ozet;\nif (kayit.niyet === 'kayit' && satirlar.length > 0) {\n  ozet = '📝 Anladığım:\\n\\n' + satirlar.join('\\n\\n');\n  if (uyarilar.length) ozet += '\\n\\n' + uyarilar.join('\\n');\n\n  // Kodla karar: uyarı varsa kayıt tam sayılmaz (v1.1 düzeltmesi)\n  if (kayit.sorulacak_soru) {\n    ozet += `\\n\\n❓ ${kayit.sorulacak_soru}`;\n  } else if (uyarilar.length) {\n    ozet += '\\n\\n❓ Parsel numarasını kontrol edip tekrar söyler misin?';\n  } else {\n    ozet += '\\n\\n✅ Bilgiler tam görünüyor. (Kaydetme adımı yakında eklenecek.)';\n  }\n} else if (kayit.niyet === 'soru') {\n  ozet = '🔎 Bunu bir soru olarak anladım. Sorgulama özelliği yakında eklenecek.';\n} else if (kayit.niyet === 'duzeltme') {\n  ozet = '✏️ Bunu bir düzeltme olarak anladım. Düzeltme özelliği yakında eklenecek.';\n} else {\n  ozet =\n    '👋 Merhaba! Tarlada yaptığın işi sesli ya da yazılı anlatabilirsin.\\n' +\n    'Örnek: \"Bugün 2 numaralı parsele 500 gram TEST-A attım.\"';\n}\n\nreturn {\n  json: {\n    ...kayit,\n    ham_metin: girdi.ham_metin,\n    kaynak: girdi.kaynak,\n    uyarilar,\n    ozet,\n  },\n};\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1600,
+        -16
+      ],
+      "id": "14b0723f-4a01-433d-82e5-4bbb0a893382",
+      "name": "Kaydi coz ve ozetle"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "text": "={{ $json.ozet }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1824,
+        -16
+      ],
+      "id": "5a80cd87-b47e-46b4-90eb-5f0592672d4f",
+      "name": "Ozeti gonder",
+      "webhookId": "aa02b40d-de14-4113-99d0-5b82eea8941d",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Yazili mi?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Yazili mi?": {
+      "main": [
+        [
+          {
+            "node": "Metni hazirla",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sesi indir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sesi indir": {
+      "main": [
+        [
+          {
+            "node": "Sesi yaziya dok",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sesi yaziya dok": {
+      "main": [
+        [
+          {
+            "node": "Metni hazirla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Metni hazirla": {
+      "main": [
+        [
+          {
+            "node": "Ayristirici Ajan",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ayristirici Ajan": {
+      "main": [
+        [
+          {
+            "node": "Kaydi coz ve ozetle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Kaydi coz ve ozetle": {
+      "main": [
+        [
+          {
+            "node": "Ozeti gonder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "9f9938ce-d486-45fa-91c3-ecfe1d698b12",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"
+  },
+  "nodeGroups": [],
+  "id": "Nye38qAuzowotXs5",
+  "tags": []
+}

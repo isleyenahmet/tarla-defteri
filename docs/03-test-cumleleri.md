@@ -23,7 +23,17 @@ Varsayılan "bugün": 2026-12-16
 | 14 | 5 numaraya ilaç attım TEST-A. | Parsel 5 yok → "Kayıtlı parselin 1, 2, 3" | |
 | 15 | Bugün 1 numaradan 800 kilo elma topladım. | hasat, 800 kg; bekleme dolduysa parti + QR | |
 
+## Gerçek sesli denemeler (transkripsiyon)
+Sesli mesajla gönderilip Gemini'nin yazıya döktüğü cümleler. Ayrıştırıcı ajanın test setine de girer.
+
+| Tarih | Söylenen / yazıya dökülen | Transkripsiyon doğru mu? | Ayrıştırıcıdan beklenen |
+|---|---|---|---|
+| 17.12.2026 | Selam, bugün 3 no'lu tarlaya ilaç attım. | ✅ Kelimesi kelimesine | ilaclama, parsel 3, bugün; ilaç ve miktar eksik → "Hangi ilacı, ne kadar attın?" |
+| 17.12.2026 | Bugün 4 numaralı parsele X ilacını attım. | ✅ Kelimesi kelimesine | Parsel 4 kayıtlı değil → "Kayıtlı parsellerin 1, 2, 3"; "X" katalogda yok → bilinmeyen ilaç uyarısı |
+| 17.12.2026 | Bugün 3 numaralı parsele steril ilacını attım. | ✅ | Ajan: ilaclama, parsel 3, ilaç "steril", eksik: miktar → "Ne kadar ilaç attın?" ✅ |
+| 17.12.2026 | Dün birinci parseli suladım, ikinciye de 300 gram TEST-B attım. | ⚠️ "TEST-B" → "test B" | Ajan: 2 işlem (sulama p1 dün + ilaclama p2 dün 300 g) ✅ → katalogla bulanık eşleştirme gerekli (2.5) |
+
 ## Ölçüm kaydı
 | Tarih | Prompt sürümü | Doğru / 15 | Not |
 |---|---|---|---|
-| | | | |
+| 17.12.2026 | ayristirici_v1 | – (15'lik set henüz koşulmadı) | Canlı denemeler: 4/4 ajan doğru ayrıştırdı. Kodda hata bulundu: parsel uyarısı varken "bilgiler tam" deniyordu → `ayristir_ve_ozetle.js` v1.1'de düzeltildi. |

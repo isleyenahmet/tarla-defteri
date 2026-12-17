@@ -1,0 +1,79 @@
+{
+  "name": "01 - Yanki Botu",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "id": "54eab8da-5b2d-4c4c-bba6-f9ff71b175f5",
+      "name": "Telegram Trigger",
+      "webhookId": "07230cb4-aedd-4698-84d8-6dd5651f5c97",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.message.chat.id }}",
+        "text": "=🌾 Duydum: {{ $json.message.text }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        224,
+        0
+      ],
+      "id": "4bcc9cef-6828-446f-a3f9-dd18f36b209a",
+      "name": "Send a text message",
+      "webhookId": "a1bff5d8-3eac-46fd-96c8-fc0a38e77ede",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Telegram Trigger": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "60313b48-aa3e-4b35-9d3e-a6281ebce231",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"
+  },
+  "nodeGroups": [],
+  "id": "pbuTdtnnDbTE3d2P",
+  "tags": []
+}
