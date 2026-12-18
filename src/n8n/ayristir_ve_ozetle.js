@@ -5,7 +5,11 @@
 // ve çiftçiye gönderilecek okunaklı özeti hazırlamak.
 // Tasarım kuralı: LLM hesap yapmaz. Doğrulama ve biçimlendirme burada, kodla yapılır.
 //
-// Sürüm: v1.2 (17.12.2026)
+// Sürüm: v2.1 (18.12.2026)
+//   v2.1 – Sağlam JSON çözme: tüm cevap parçaları birleştiriliyor, ilk "{" ile son "}" arası alınıyor.
+//   v2.0 – Konuşma hafızası: girdi artık "Karar ver" düğümünden geliyor. Çıktıya
+//          durum (eksik / onay_bekliyor / yok / hata), hafizaya_yaz, birikmis_metin,
+//          kayit_json ve chat_id eklendi. Bilgiler tamamsa "💾 Kaydedeyim mi?" sorulur.
 //   v1.2 – "bugün", "dün", "pazartesi", "3 gün önce", "15 Aralık", "15.12" gibi ifadeler kodla gerçek tarihe
 //          çevriliyor ve özette parantez içinde gösteriliyor: "dün (16.12.2026)".
 //          Her işleme "tarih" alanı (yyyy-MM-dd) eklendi.
@@ -93,19 +97,25 @@ function tarihCoz(ifade) {
   return { tarih: null, varsayilan: false }; // anlaşılamadı
 }
 
-// "Metni hazirla" düğümündeki ham metin (ses ya da yazı)
-const girdi = $('Metni hazirla').item.json;
+// "Karar ver" düğümünden: son mesaj, birikmiş metin (ajan_metni), chat_id, kaynak
+const girdi = $('Karar ver').first().json;
 
-// Gemini cevabını bul (n8n sürümüne göre alan adı değişebilir)
+// Gemini cevabını bul. Cevap birden fazla parçaya bölünebildiği için tüm parçaları birleştiriyoruz
+// (n8n sürümüne göre alan adı da değişebilir).
+const parcalar = Array.isArray($json?.content?.parts) ? $json.content.parts : [];
 const cevap =
-  $json?.content?.parts?.[0]?.text ??
-  $json?.text ??
+  parcalar.map((p) => p?.text || '').join('\n').trim() ||
+  $json?.text ||
   (typeof $json?.content === 'string' ? $json.content : '');
 
-// ```json ... ``` işaretlerini temizle ve çöz
+// Cevaptan yalnızca JSON kısmını al: ilk "{" ile son "}" arası.
+// Böylece "JSON: {...}", ```json ... ``` ya da baştaki/sondaki açıklamalar sorun olmaz.
 let kayit;
 try {
-  const temiz = String(cevap).replace(/```json|```/gi, '').trim();
+  const metin = String(cevap);
+  const ilk = metin.indexOf('{');
+  const son = metin.lastIndexOf('}');
+  const temiz = ilk >= 0 && son > ilk ? metin.slice(ilk, son + 1) : metin;
   kayit = JSON.parse(temiz);
 } catch (e) {
   return {
@@ -113,7 +123,10 @@ try {
       hata: true,
       ham_metin: girdi.ham_metin,
       kaynak: girdi.kaynak,
+      chat_id: girdi.chat_id,
       ham_cevap: cevap,
+      durum: 'hata',
+      hafizaya_yaz: false, // Hafızadaki yarım kayda dokunma
       ozet: '⚠️ Mesajını tam anlayamadım. Biraz daha açık şekilde tekrar söyler misin?',
     },
   };
@@ -163,17 +176,21 @@ const satirlar = islemler.map((i) => {
 });
 
 let ozet;
+let durum = 'yok'; // eksik | onay_bekliyor | yok
 if (kayit.niyet === 'kayit' && satirlar.length > 0) {
   ozet = '📝 Anladığım:\n\n' + satirlar.join('\n\n');
   if (uyarilar.length) ozet += '\n\n' + uyarilar.join('\n');
 
   // Kodla karar: uyarı varsa kayıt tam sayılmaz (v1.1 düzeltmesi)
   if (kayit.sorulacak_soru) {
+    durum = 'eksik';
     ozet += `\n\n❓ ${kayit.sorulacak_soru}`;
   } else if (uyarilar.length) {
+    durum = 'eksik';
     ozet += '\n\n❓ Uyarıdaki bilgiyi düzeltip tekrar söyler misin?';
   } else {
-    ozet += '\n\n✅ Bilgiler tam görünüyor. (Kaydetme adımı yakında eklenecek.)';
+    durum = 'onay_bekliyor';
+    ozet += '\n\n💾 Kaydedeyim mi?';
   }
 } else if (kayit.niyet === 'soru') {
   ozet = '🔎 Bunu bir soru olarak anladım. Sorgulama özelliği yakında eklenecek.';
@@ -185,12 +202,25 @@ if (kayit.niyet === 'kayit' && satirlar.length > 0) {
     'Örnek: "Bugün 2 numaralı parsele 500 gram TEST-A attım."';
 }
 
+// Hafızaya yazılacak tam kayıt (tarih alanları dahil)
+const kayitJson = JSON.stringify({
+  ...kayit,
+  islemler,
+  birikmis_metin: girdi.ajan_metni,
+  kaynak: girdi.kaynak,
+});
+
 return {
   json: {
     ...kayit,
     ham_metin: girdi.ham_metin,
     kaynak: girdi.kaynak,
+    chat_id: girdi.chat_id,
+    birikmis_metin: girdi.ajan_metni,
+    kayit_json: kayitJson,
     uyarilar,
+    durum,
+    hafizaya_yaz: durum === 'eksik' || durum === 'onay_bekliyor',
     ozet,
   },
 };
