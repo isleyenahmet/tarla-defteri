@@ -36,4 +36,5 @@ Sesli mesajla gönderilip Gemini'nin yazıya döktüğü cümleler. Ayrıştır�
 ## Ölçüm kaydı
 | Tarih | Prompt sürümü | Doğru / 15 | Not |
 |---|---|---|---|
+| 18.12.2026 | ayristirici_v2 + kod v3.0 | – (15'lik set henüz koşulmadı) | Canlı: hafıza (eksik→tamamla→✅) ✅, ❌ iptal ✅, bilgi ✅, "test b"→TEST-B ✅, erken hasat 🚫 ✅, bilinmeyen ilaçlı parselde hasat ⚠️ ✅. Bulunan sorun: Gemini cevabı arada bir çözülemiyor → kod v2.1'de sağlam JSON çözme. |
 | 17.12.2026 | ayristirici_v1 | – (15'lik set henüz koşulmadı) | Canlı denemeler: 4/4 ajan doğru ayrıştırdı. Kodda hata bulundu: parsel uyarısı varken "bilgiler tam" deniyordu → `ayristir_ve_ozetle.js` v1.1'de düzeltildi. |

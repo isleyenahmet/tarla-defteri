@@ -1,22 +1,26 @@
 // n8n Code düğümü: "Kaydi coz ve ozetle"
 // Mod: Run Once for Each Item  |  Dil: JavaScript
 //
-// Görevi: Ayrıştırıcı Ajan'ın (Gemini) cevabındaki JSON'u çözmek, kodla doğrulamak
-// ve çiftçiye gönderilecek okunaklı özeti hazırlamak.
-// Tasarım kuralı: LLM hesap yapmaz. Doğrulama ve biçimlendirme burada, kodla yapılır.
+// Görevi: Ayrıştırıcı Ajan'ın (Gemini) cevabındaki JSON'u çözmek, kodla doğrulamak,
+// ilaç kataloğu ve tarla defteriyle karşılaştırmak ve çiftçiye gidecek özeti hazırlamak.
+// Tasarım kuralı: LLM hesap yapmaz. Tarih, bekleme süresi, eşleştirme ve doğrulama burada, kodla yapılır.
 //
-// Sürüm: v2.1 (18.12.2026)
-//   v2.1 – Sağlam JSON çözme: tüm cevap parçaları birleştiriliyor, ilk "{" ile son "}" arası alınıyor.
-//   v2.0 – Konuşma hafızası: girdi artık "Karar ver" düğümünden geliyor. Çıktıya
-//          durum (eksik / onay_bekliyor / yok / hata), hafizaya_yaz, birikmis_metin,
-//          kayit_json ve chat_id eklendi. Bilgiler tamamsa "💾 Kaydedeyim mi?" sorulur.
-//   v1.2 – "bugün", "dün", "pazartesi", "3 gün önce", "15 Aralık", "15.12" gibi ifadeler kodla gerçek tarihe
-//          çevriliyor ve özette parantez içinde gösteriliyor: "dün (16.12.2026)".
-//          Her işleme "tarih" alanı (yyyy-MM-dd) eklendi.
-//   v1.1 – Uyarı varken "bilgiler tam" denmesi düzeltildi; miktar Türkçe biçimde (0,5).
-//   v1   – İlk sürüm.
+// Girdiler (düğüm adlarıyla okunur):
+//   Karar ver          → son mesaj, birikmiş metin, chat_id, kaynak
+//   Ayristirici Ajan   → Gemini cevabı
+//   Katalog topla      → ilac_katalogu tablosu (tek listede: json.katalog)
+//   Defter topla       → bu sohbetin onaylı ilaçlama kayıtları (tek listede: json.defter)
+//
+// Sürüm: v3.0 (18.12.2026)
+//   v3.0 – Bekleme süresi kontrolü: ilaç adı katalogla bulanık eşleştiriliyor ("test b" → TEST-B),
+//          ilaçlamada en erken güvenli hasat tarihi hesaplanıyor, hasatta defter + katalogla
+//          bekleme süresi kontrol ediliyor, katalogda olmayan ilaç bildiriliyor.
+//          Engelleyici uyarılar (kayıt eksik sayılır) ile bilgi notları (kayıt yine onaya sunulur) ayrıldı.
+//          Katalogda olmayan ilaçla ilaçlanmış parselde hasat "güvenli" sayılmaz (bekleme_uyuldu: bilinmiyor).
+//   v2.1 – Sağlam JSON çözme.  v2.0 – Konuşma hafızası alanları.
+//   v1.2 – Tarih çözümleme.     v1.1 – Uyarı varken "bilgiler tam" denmesi düzeltildi.  v1 – İlk sürüm.
 
-// Şimdilik sabit; 2.4 adımında Google Sheets "parseller" sayfasından okunacak.
+// Şimdilik sabit; ileride "parseller" tablosundan okunacak.
 const KAYITLI_PARSELLER = [1, 2, 3];
 
 const ETIKET = {
@@ -27,47 +31,41 @@ const ETIKET = {
   diger: '📌 Diğer',
 };
 
-// ---------- Tarih çözümleme (LLM değil, kod hesaplar) ----------
-// Sunucu saat diliminden bağımsız olsun diye Türkiye saatiyle çalışıyoruz.
+// ---------- Yardımcılar ----------
 const BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');
 
-const GUNLER = [
-  // Uzun adlar önce: "cumartesi" "cuma"dan, "pazartesi" "pazar"dan önce denenmeli
-  ['cumartesi', 6], ['pazartesi', 1], ['carsamba', 3], ['persembe', 4],
-  ['sali', 2], ['cuma', 5], ['pazar', 7],
-];
-const SAYILAR = {
-  bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10,
-};
-
 function sadelestir(metin) {
-  return String(metin)
+  return String(metin ?? '')
     .toLocaleLowerCase('tr-TR')
     .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')
     .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');
 }
+const gg = (t) => t.toFormat('dd.MM.yyyy');
+const sayi = (n) => Number(n).toLocaleString('tr-TR');
 
-// Döner: { tarih: DateTime | null, varsayilan: boolean }
+// ---------- Tarih çözümleme (v1.2) ----------
+const GUNLER = [
+  ['cumartesi', 6], ['pazartesi', 1], ['carsamba', 3], ['persembe', 4],
+  ['sali', 2], ['cuma', 5], ['pazar', 7],
+];
+const SAYILAR = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10 };
+const AYLAR = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz',
+  'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];
+
 function tarihCoz(ifade) {
-  if (ifade == null || String(ifade).trim() === '') {
-    return { tarih: BUGUN, varsayilan: true };
-  }
+  if (ifade == null || String(ifade).trim() === '') return { tarih: BUGUN, varsayilan: true };
   const s = sadelestir(ifade);
 
   if (/(evvelsi|onceki) gun/.test(s)) return { tarih: BUGUN.minus({ days: 2 }), varsayilan: false };
   if (/\bdun\b/.test(s)) return { tarih: BUGUN.minus({ days: 1 }), varsayilan: false };
   if (/\byarin\b/.test(s)) return { tarih: BUGUN.plus({ days: 1 }), varsayilan: false };
 
-  // "3 gün önce", "üç gün önce"
   const once = s.match(/(\d+|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on)\s+gun\s+once/);
   if (once) {
     const n = /\d+/.test(once[1]) ? Number(once[1]) : SAYILAR[once[1]];
     return { tarih: BUGUN.minus({ days: n }), varsayilan: false };
   }
 
-  // Açık tarih: "15 Aralık", "15 aralik 2026", "15.12", "15/12/2026"
-  const AYLAR = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz',
-    'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];
   const ayli = s.match(/(\d{1,2})\s+(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)(?:\s+(\d{4}))?/);
   const noktali = s.match(/\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\b/);
   if (ayli || noktali) {
@@ -79,7 +77,6 @@ function tarihCoz(ifade) {
     if (t.isValid) return { tarih: t, varsayilan: false };
   }
 
-  // Gün adı: "pazartesi", "geçen salı" → geçmişteki en yakın o gün
   for (const [ad, no] of GUNLER) {
     if (s.includes(ad)) {
       let fark = (BUGUN.weekday - no + 7) % 7;
@@ -88,35 +85,61 @@ function tarihCoz(ifade) {
     }
   }
 
-  // "bugün", "bu sabah", "sabah", "öğlen", "akşam", "az önce" → bugün
   // \bgece\b: "geçen" kelimesindeki "gece" ile karışmasın
   if (/(bugun|sabah|ogle|aksam|\bgece\b|az once|simdi|demin)/.test(s)) {
     return { tarih: BUGUN, varsayilan: false };
   }
-
-  return { tarih: null, varsayilan: false }; // anlaşılamadı
+  return { tarih: null, varsayilan: false };
 }
 
-// "Karar ver" düğümünden: son mesaj, birikmiş metin (ajan_metni), chat_id, kaynak
-const girdi = $('Karar ver').first().json;
+// ---------- İlaç kataloğu ve bulanık eşleştirme (v3.0) ----------
+const katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);
+const defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih);
 
-// Gemini cevabını bul. Cevap birden fazla parçaya bölünebildiği için tüm parçaları birleştiriyoruz
-// (n8n sürümüne göre alan adı da değişebilir).
-const parcalar = Array.isArray($json?.content?.parts) ? $json.content.parts : [];
+// "TEST-B", "test b", "Test B" → "testb"
+const anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');
+
+function mesafe(a, b) {
+  // Levenshtein: bir kelimeyi diğerine çevirmek için gereken en az harf değişikliği
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+  }
+  return d[a.length][b.length];
+}
+
+// Döner: katalog satırı veya null. Kısa adlarda tam eşleşme, uzun adlarda 1-2 harf hata payı.
+function ilacBul(duyulan) {
+  const k = anahtar(duyulan);
+  if (!k) return null;
+  let enIyi = null;
+  let enAz = Infinity;
+  for (const r of katalog) {
+    const m = mesafe(k, anahtar(r.ilac_adi));
+    if (m < enAz) { enAz = m; enIyi = r; }
+  }
+  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;
+  return enIyi && enAz <= esik ? enIyi : null;
+}
+
+// ---------- Ajan cevabını çöz (v2.1) ----------
+const girdi = $('Karar ver').first().json;
+const ajan = $('Ayristirici Ajan').first().json;
+const parcalar = Array.isArray(ajan?.content?.parts) ? ajan.content.parts : [];
 const cevap =
   parcalar.map((p) => p?.text || '').join('\n').trim() ||
-  $json?.text ||
-  (typeof $json?.content === 'string' ? $json.content : '');
+  ajan?.text ||
+  (typeof ajan?.content === 'string' ? ajan.content : '');
 
-// Cevaptan yalnızca JSON kısmını al: ilk "{" ile son "}" arası.
-// Böylece "JSON: {...}", ```json ... ``` ya da baştaki/sondaki açıklamalar sorun olmaz.
 let kayit;
 try {
   const metin = String(cevap);
   const ilk = metin.indexOf('{');
   const son = metin.lastIndexOf('}');
-  const temiz = ilk >= 0 && son > ilk ? metin.slice(ilk, son + 1) : metin;
-  kayit = JSON.parse(temiz);
+  kayit = JSON.parse(ilk >= 0 && son > ilk ? metin.slice(ilk, son + 1) : metin);
 } catch (e) {
   return {
     json: {
@@ -126,71 +149,150 @@ try {
       chat_id: girdi.chat_id,
       ham_cevap: cevap,
       durum: 'hata',
-      hafizaya_yaz: false, // Hafızadaki yarım kayda dokunma
+      hafizaya_yaz: false,
       ozet: '⚠️ Mesajını tam anlayamadım. Biraz daha açık şekilde tekrar söyler misin?',
     },
   };
 }
 
 const islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];
-const uyarilar = [];
+const engelleyici = []; // Kayıt eksik sayılır, düzeltme istenir
+const notlar = [];      // Kayıt yine onaya sunulur, ama çiftçi bilgilendirilir
 
+// ---------- 1. tur: tarih ve ilaç eşleştirme ----------
+for (const i of islemler) {
+  const { tarih, varsayilan } = tarihCoz(i.tarih_ifadesi);
+  i._tarih = tarih;
+  i._varsayilan = varsayilan;
+  i.tarih = tarih ? tarih.toISODate() : null;
+
+  if (i.ilac_adi_duyulan) {
+    const r = ilacBul(i.ilac_adi_duyulan);
+    i.ilac_adi_katalog = r ? r.ilac_adi : null;
+    i.bekleme_suresi_gun = r ? Number(r.bekleme_suresi_gun) : null;
+  }
+  if (i.islem_tipi === 'ilaclama' && tarih && i.bekleme_suresi_gun != null) {
+    i.guvenli_hasat = tarih.plus({ days: i.bekleme_suresi_gun }).toISODate();
+  }
+}
+
+// Bir parselin en erken güvenli hasat tarihi: defterdeki onaylı ilaçlamalar + bu mesajdaki ilaçlamalar
+function parselGuvenliHasat(parselNo) {
+  const adaylar = [
+    ...defter.map((r) => ({ parsel_no: r.parsel_no, tarih: r.tarih, ilac: r.ilac_adi })),
+    ...islemler
+      .filter((i) => i.islem_tipi === 'ilaclama' && i.tarih)
+      .map((i) => ({ parsel_no: i.parsel_no, tarih: i.tarih, ilac: i.ilac_adi_katalog || i.ilac_adi_duyulan })),
+  ];
+  let enGec = null;
+  const bilinmeyen = []; // Katalogda olmayan ilaçla yapılmış ilaçlamalar: bekleme süresi doğrulanamaz
+  for (const a of adaylar) {
+    if (Number(a.parsel_no) !== Number(parselNo)) continue;
+    const r = ilacBul(a.ilac);
+    if (!r) {
+      bilinmeyen.push({ ilac: a.ilac || '(adı yok)', tarih: a.tarih });
+      continue;
+    }
+    const t = DateTime.fromISO(String(a.tarih), { zone: 'Europe/Istanbul' })
+      .startOf('day')
+      .plus({ days: Number(r.bekleme_suresi_gun) || 0 });
+    if (t.isValid && (!enGec || t > enGec.tarih)) enGec = { tarih: t, ilac: r.ilac_adi, ilaclama: a.tarih };
+  }
+  return { enGec, bilinmeyen };
+}
+
+// ---------- 2. tur: özet satırları ve kontroller ----------
 const satirlar = islemler.map((i) => {
   const parca = [];
   const parsel =
-    i.parsel_no != null
-      ? String(i.parsel_no)
-      : i.parsel_adi_duyulan
-        ? `"${i.parsel_adi_duyulan}"`
-        : '❔';
+    i.parsel_no != null ? String(i.parsel_no) : i.parsel_adi_duyulan ? `"${i.parsel_adi_duyulan}"` : '❔';
   parca.push(`${ETIKET[i.islem_tipi] || i.islem_tipi} – Parsel ${parsel}`);
-  const { tarih, varsayilan } = tarihCoz(i.tarih_ifadesi);
-  i.tarih = tarih ? tarih.toISODate() : null; // Sheets'e yazılacak biçim: 2026-12-17
-  const gosterim = tarih ? tarih.toFormat('dd.MM.yyyy') : null;
-  if (varsayilan) {
-    parca.push(`   Tarih: bugün (${gosterim}) – tarih söylenmedi`);
-  } else if (tarih) {
-    parca.push(`   Tarih: ${i.tarih_ifadesi} (${gosterim})`);
-  } else {
+
+  // Tarih
+  if (i._varsayilan) parca.push(`   Tarih: bugün (${gg(i._tarih)}) – tarih söylenmedi`);
+  else if (i._tarih) parca.push(`   Tarih: ${i.tarih_ifadesi} (${gg(i._tarih)})`);
+  else {
     parca.push(`   Tarih: ${i.tarih_ifadesi} (❔ tarih anlaşılamadı)`);
-    uyarilar.push(`⚠️ "${i.tarih_ifadesi}" ifadesinden tarihi çıkaramadım (ör. "dün", "pazartesi" ya da "15 Aralık" diyebilirsin).`);
+    engelleyici.push(`⚠️ "${i.tarih_ifadesi}" ifadesinden tarihi çıkaramadım (ör. "dün", "pazartesi" ya da "15 Aralık" diyebilirsin).`);
   }
 
+  // İlaç
   if (i.islem_tipi === 'ilaclama' || i.ilac_adi_duyulan) {
-    parca.push(`   İlaç: ${i.ilac_adi_duyulan || '❔'}`);
-  }
-  if (i.miktar != null || ['ilaclama', 'gubreleme'].includes(i.islem_tipi)) {
-    // Türkçe sayı biçimi: 0.5 → "0,5"
-    const miktarYazi =
-      i.miktar != null
-        ? `${Number(i.miktar).toLocaleString('tr-TR')} ${i.birim || ''}`.trim()
-        : '❔';
-    parca.push(`   Miktar: ${miktarYazi}`);
+    if (!i.ilac_adi_duyulan) parca.push('   İlaç: ❔');
+    else if (i.ilac_adi_katalog) {
+      const farkli = sadelestir(i.ilac_adi_duyulan).trim() !== sadelestir(i.ilac_adi_katalog).trim();
+      parca.push(`   İlaç: ${i.ilac_adi_katalog}${farkli ? ` ("${i.ilac_adi_duyulan}" olarak duydum)` : ''}`);
+    } else {
+      parca.push(`   İlaç: ${i.ilac_adi_duyulan} (katalogda yok)`);
+      notlar.push(`⚠️ "${i.ilac_adi_duyulan}" ilaç kataloğunda yok, bekleme süresini hesaplayamadım. Lütfen ürün etiketini kontrol et.`);
+    }
   }
 
-  // Kodla doğrulama: parsel kayıtlı mı?
+  // Miktar
+  if (i.miktar != null || ['ilaclama', 'gubreleme', 'hasat'].includes(i.islem_tipi)) {
+    parca.push(`   Miktar: ${i.miktar != null ? `${sayi(i.miktar)} ${i.birim || ''}`.trim() : '❔'}`);
+  }
+
+  // Parsel kayıtlı mı?
   if (i.parsel_no != null && !KAYITLI_PARSELLER.includes(Number(i.parsel_no))) {
-    uyarilar.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${KAYITLI_PARSELLER.join(', ')}.`);
+    engelleyici.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${KAYITLI_PARSELLER.join(', ')}.`);
+  }
+
+  // İlaçlama → güvenli hasat tarihi
+  if (i.islem_tipi === 'ilaclama' && i.guvenli_hasat) {
+    const t = DateTime.fromISO(i.guvenli_hasat, { zone: 'Europe/Istanbul' });
+    parca.push(`   🛡️ En erken güvenli hasat: ${gg(t)} (bekleme süresi ${i.bekleme_suresi_gun} gün)`);
+  }
+
+  // Hasat → bekleme süresi doldu mu?
+  if (i.islem_tipi === 'hasat' && i.parsel_no != null && i._tarih) {
+    const { enGec: g, bilinmeyen } = parselGuvenliHasat(i.parsel_no);
+    if (g && i._tarih < g.tarih) {
+      i.bekleme_uyuldu = 'hayir';
+      const kalan = Math.round(g.tarih.diff(i._tarih, 'days').days);
+      notlar.push(
+        `🚫 DİKKAT: Parsel ${i.parsel_no} için bekleme süresi DOLMADI!\n` +
+        `   Son ilaçlama: ${g.ilac} (${gg(DateTime.fromISO(String(g.ilaclama)))})\n` +
+        `   En erken güvenli hasat: ${gg(g.tarih)} → ${kalan} gün daha beklemelisin.\n` +
+        '   (Karar destek bilgisidir; ürün etiketi esastır.)'
+      );
+    } else if (bilinmeyen.length) {
+      // Bilinen ilaçlar açısından sorun yok ama katalogda olmayan ilaç var: "güvenli" deme
+      i.bekleme_uyuldu = 'bilinmiyor';
+      const liste = bilinmeyen.map((b) => `"${b.ilac}" (${gg(DateTime.fromISO(String(b.tarih)))})`).join(', ');
+      notlar.push(
+        `⚠️ Parsel ${i.parsel_no} için bekleme süresini doğrulayamadım: ${liste} ilaç kataloğunda yok.\n` +
+        '   Hasattan önce bu ürünlerin etiketindeki bekleme süresini kontrol et.'
+      );
+    } else if (g) {
+      i.bekleme_uyuldu = 'evet';
+      parca.push(`   ✅ Bekleme süresi dolmuş (en erken güvenli hasat: ${gg(g.tarih)}).`);
+    } else {
+      i.bekleme_uyuldu = 'evet';
+      parca.push('   ✅ Bu parselde kayıtlı bir ilaçlama yok.');
+    }
   }
   return parca.join('\n');
 });
 
+// ---------- Özet ve durum ----------
 let ozet;
 let durum = 'yok'; // eksik | onay_bekliyor | yok
 if (kayit.niyet === 'kayit' && satirlar.length > 0) {
   ozet = '📝 Anladığım:\n\n' + satirlar.join('\n\n');
-  if (uyarilar.length) ozet += '\n\n' + uyarilar.join('\n');
+  if (engelleyici.length) ozet += '\n\n' + engelleyici.join('\n');
+  if (notlar.length) ozet += '\n\n' + notlar.join('\n\n');
 
-  // Kodla karar: uyarı varsa kayıt tam sayılmaz (v1.1 düzeltmesi)
   if (kayit.sorulacak_soru) {
     durum = 'eksik';
     ozet += `\n\n❓ ${kayit.sorulacak_soru}`;
-  } else if (uyarilar.length) {
+  } else if (engelleyici.length) {
     durum = 'eksik';
     ozet += '\n\n❓ Uyarıdaki bilgiyi düzeltip tekrar söyler misin?';
   } else {
     durum = 'onay_bekliyor';
-    ozet += '\n\n💾 Kaydedeyim mi?';
+    const riskli = islemler.some((i) => i.bekleme_uyuldu === 'hayir');
+    ozet += riskli ? '\n\n💾 Bu uyarıya rağmen kaydedeyim mi?' : '\n\n💾 Kaydedeyim mi?';
   }
 } else if (kayit.niyet === 'soru') {
   ozet = '🔎 Bunu bir soru olarak anladım. Sorgulama özelliği yakında eklenecek.';
@@ -202,7 +304,9 @@ if (kayit.niyet === 'kayit' && satirlar.length > 0) {
     'Örnek: "Bugün 2 numaralı parsele 500 gram TEST-A attım."';
 }
 
-// Hafızaya yazılacak tam kayıt (tarih alanları dahil)
+// Geçici alanları temizle (hafızaya yalnızca düz veri yazılsın)
+for (const i of islemler) { delete i._tarih; delete i._varsayilan; }
+
 const kayitJson = JSON.stringify({
   ...kayit,
   islemler,
@@ -213,12 +317,14 @@ const kayitJson = JSON.stringify({
 return {
   json: {
     ...kayit,
+    islemler,
     ham_metin: girdi.ham_metin,
     kaynak: girdi.kaynak,
     chat_id: girdi.chat_id,
     birikmis_metin: girdi.ajan_metni,
     kayit_json: kayitJson,
-    uyarilar,
+    uyarilar: engelleyici,
+    notlar,
     durum,
     hafizaya_yaz: durum === 'eksik' || durum === 'onay_bekliyor',
     ozet,

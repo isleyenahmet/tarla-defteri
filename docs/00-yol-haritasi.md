@@ -30,15 +30,21 @@
   - Not: `01 - Yanki Botu` yayından kaldırıldı (bir bot = tek tetikleyici)
 - [x] 2.3a Metin → JSON kayıt + eksik bilgi sorusu (Metni hazirla → Ayristirici Ajan [prompts/ayristirici_v1.md] → Kaydi coz ve ozetle [src/n8n/ayristir_ve_ozetle.js] → Ozeti gonder) – 17.12.2026
   - v2.1: Tarih ifadeleri kodla gerçek tarihe çevriliyor ("dün akşam (16.12.2026)"), işleme `tarih` alanı eklendi – 17.12.2026
-- [ ] 2.3b Konuşma hafızası: yarım kalan kaydı tutma, eksik bilgiyle tamamlama, ✅/❌ onay
+- [x] 2.3b Konuşma hafızası: yarım kalan kaydı tutma, eksik bilgiyle tamamlama, ✅/❌ onay – 18.12.2026 (21 düğüm)
+  - Test: eksik → tamamlama → ✅ onay → `islemler`'e yazıldı, `bekleyen` temizlendi ✅ | ❌ iptal ✅ | 2. kayıt (sulama, p1) ✅
+  - Not: n8n saat dilimi varsayılan (America/New_York, -05:00) → sabah hatırlatıcısından önce `GENERIC_TIMEZONE=Europe/Istanbul` eklenecek
   - Karar: Google Sheets yerine n8n **Data Tables** (`bekleyen`, `islemler`); onay için Telegram **sohbet klavyesi** (inline/callback değil)
   - [x] Parça 1: Data Tables oluşturuldu – 18.12.2026
   - [x] Parça 2: Hafizayi oku (Always Output Data) → Karar ver [src/n8n/karar_ver.js] → Rota (ayristir/onayla/iptal/bilgi); Ajan prompt v2 – 18.12.2026
     - ✅ System Message temizlendi (`prompts/ayristirici_v2_sistem.txt` ile yeniden yapıştırıldı)
-  - [ ] Parça 3: Kaydi coz ve ozetle v2 (durum: eksik / onay_bekliyor) → Hafizaya yaz (Upsert) → Onay sorusu (✅/❌ klavye)
-  - [ ] Parça 4: onayla → islemler'e ekle + hafızayı temizle; iptal; bilgi
+  - [x] Parça 3: Kaydi coz ve ozetle v2.1 (durum: eksik / onay_bekliyor; sağlam JSON çözme) → Hafizaya yaz (Upsert) → Onay sorusu (✅/❌ klavye)
+  - [x] Parça 4: onayla → Kayitlari hazirla [src/n8n/kayitlari_hazirla.js] → Islemlere ekle → Hafizayi temizle → Kaydedildi; iptal; bilgi
 - [ ] 2.4 Onaylanan kayıt → Google Sheets
-- [ ] 2.5 Bekleme süresi kontrolü (kodla) + erken hasat uyarısı
+- [x] 2.5 Bekleme süresi kontrolü (kodla) + erken hasat uyarısı – 18.12.2026
+  - Data Table `ilac_katalogu` (TEST-A 7 gün, TEST-B 14 gün – SAHTE); `islemler`'e `guvenli_hasat`, `bekleme_uyuldu` eklendi
+  - Ajan → Katalogu oku → Katalog topla → Defteri oku → Defter topla → Kaydi coz ve ozetle v3.0
+  - Bulanık ilaç eşleştirme (Levenshtein), güvenli hasat tarihi, erken hasat 🚫 uyarısı (engellemez, `bekleme_uyuldu=hayir`), katalogda olmayan ilaç ⚠️
+  - Testler: "test b"→TEST-B + 01.01.2027 ✅ | erken hasat "13 gün daha" ✅ | bilinmeyen ilaçlı parselde hasat "doğrulayamadım" ✅
 - [ ] 2.6 Sabah hatırlatıcısı (zamanlanmış akış)
 - [ ] 2.7 Hasat partisi → QR + izlenebilirlik sayfası
 - [ ] 2.8 Aylık ÜKD raporu
