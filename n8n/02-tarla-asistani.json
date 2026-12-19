@@ -571,7 +571,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// n8n Code düğümü: \"Kayitlari hazirla\"\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Onaylanan yarım kaydı (\"bekleyen\" tablosundaki kayit_json) çözüp\n// \"islemler\" tablosuna yazılacak satırlara bölmek. Bir mesajda birden fazla işlem\n// olabileceği için her işlem ayrı bir satır olur.\n//\n// Sürüm: v2 (18.12.2026)\n//   v2 – ilac_adi katalogdaki doğru ad; guvenli_hasat ve bekleme_uyuldu sütunları eklendi.\n//   v1 – İlk sürüm.\n\nconst karar = $('Karar ver').first().json;\nconst kayit = JSON.parse(karar.bekleyen_kayit_json || '{}');\nconst islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];\n\nreturn islemler.map((i) => ({\n  json: {\n    tarih: i.tarih ?? '',\n    parsel_no: i.parsel_no ?? null,\n    islem_tipi: i.islem_tipi ?? '',\n    ilac_adi: i.ilac_adi_katalog || i.ilac_adi_duyulan || '',\n    miktar: i.miktar ?? null,\n    birim: i.birim ?? '',\n    ham_metin: kayit.birikmis_metin ?? '',\n    kaynak: kayit.kaynak ?? '',\n    chat_id: karar.chat_id,\n    guvenli_hasat: i.guvenli_hasat ?? '',\n    bekleme_uyuldu: i.bekleme_uyuldu ?? '',\n  },\n}));\n"
+        "jsCode": "// n8n Code düğümü: \"Kayitlari hazirla\"\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Onaylanan yarım kaydı (\"bekleyen\" tablosundaki kayit_json) çözüp\n// \"islemler\" tablosuna yazılacak satırlara bölmek. Bir mesajda birden fazla işlem\n// olabileceği için her işlem ayrı bir satır olur. Hasat satırlarına parti numarası verilir.\n//\n// Sürüm: v3 (19.12.2026)\n//   v3 – Hasat işlemlerine tahmin edilemeyen parti numarası (parti_no) eklendi: TD-261219-P2-K7QXMA\n//   v2 – ilac_adi katalogdaki doğru ad; guvenli_hasat ve bekleme_uyuldu sütunları eklendi.\n//   v1 – İlk sürüm.\n\nconst karar = $('Karar ver').first().json;\nconst kayit = JSON.parse(karar.bekleyen_kayit_json || '{}');\nconst islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];\n\n// Parti numarası: tarih + parsel + 6 rastgele karakter.\n// Sayfa herkese açık olduğu için sıralı numara kullanılmaz (tahmin edilip başkasının kaydı görülmesin).\n// Karışabilecek harfler (0/O, 1/I/L) bilerek çıkarıldı.\nconst HARFLER = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';\nfunction partiNo(tarih, parsel) {\n  let rastgele = '';\n  for (let k = 0; k < 6; k++) rastgele += HARFLER[Math.floor(Math.random() * HARFLER.length)];\n  const t = String(tarih || '').replace(/-/g, '').slice(2) || 'TARIHSIZ'; // 2026-12-19 → 261219\n  return `TD-${t}-P${parsel ?? 'X'}-${rastgele}`;\n}\n\nreturn islemler.map((i) => ({\n  json: {\n    tarih: i.tarih ?? '',\n    parsel_no: i.parsel_no ?? null,\n    islem_tipi: i.islem_tipi ?? '',\n    ilac_adi: i.ilac_adi_katalog || i.ilac_adi_duyulan || '',\n    miktar: i.miktar ?? null,\n    birim: i.birim ?? '',\n    ham_metin: kayit.birikmis_metin ?? '',\n    kaynak: kayit.kaynak ?? '',\n    chat_id: karar.chat_id,\n    guvenli_hasat: i.guvenli_hasat ?? '',\n    bekleme_uyuldu: i.bekleme_uyuldu ?? '',\n    parti_no: i.islem_tipi === 'hasat' ? partiNo(i.tarih, i.parsel_no) : '',\n  },\n}));\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -940,6 +940,44 @@
       ],
       "id": "5e5ec2c4-e5fb-49b9-8775-f44c32ed8f5c",
       "name": "Defter topla"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code düğümü: \"QR hazirla\"   (iş akışı: 02 - Tarla Asistani, onayla yolu)\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Az önce deftere yazılan hasat kayıtları için parti sayfasının adresini ve\n// QR kod resminin adresini hazırlamak. Hasat yoksa hiçbir şey döndürmez (QR gönderilmez).\n//\n// QR resmi goQR (api.qrserver.com) ile üretilir: ücretsiz, anahtar gerektirmez.\n//\n// Sürüm: v1 (19.12.2026)\n\n// ngrok sabit adresin (N8N_WEBHOOK_URL ile aynı). Adres değişirse yalnızca burayı güncelle.\nconst SITE = 'https://rift-reaction-oil.ngrok-free.dev';\n\nconst hasatlar = $('Kayitlari hazirla')\n  .all()\n  .map((i) => i.json)\n  .filter((r) => r.islem_tipi === 'hasat' && r.parti_no);\n\nreturn hasatlar.map((r) => {\n  const link = `${SITE}/webhook/parti?no=${encodeURIComponent(r.parti_no)}`;\n  const qr =\n    'https://api.qrserver.com/v1/create-qr-code/?size=600x600&margin=20&data=' +\n    encodeURIComponent(link);\n  const miktar = r.miktar != null ? ` – ${Number(r.miktar).toLocaleString('tr-TR')} ${r.birim || ''}`.trimEnd() : '';\n  const durum =\n    r.bekleme_uyuldu === 'hayir'\n      ? '🚫 Bekleme süresi dolmadan hasat edildi'\n      : r.bekleme_uyuldu === 'bilinmiyor'\n        ? '⚠️ Bekleme süresi doğrulanamadı'\n        : '✅ Bekleme sürelerine uyuldu';\n  return {\n    json: {\n      chat_id: r.chat_id,\n      parti_no: r.parti_no,\n      link,\n      qr,\n      aciklama:\n        `📦 Parti: ${r.parti_no}\\n` +\n        `🧺 Parsel ${r.parsel_no}${miktar}\\n` +\n        `${durum}\\n\\n` +\n        `Bu QR'ı kasaya/etikete yapıştır. Okutan kişi ürünün tarla geçmişini görür:\\n${link}`,\n    },\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3504,
+        288
+      ],
+      "id": "0b220d89-95af-45da-9392-a53000c05f3b",
+      "name": "QR hazirla"
+    },
+    {
+      "parameters": {
+        "operation": "sendPhoto",
+        "chatId": "={{ $json.chat_id }}",
+        "file": "={{ $json.qr }}",
+        "additionalFields": {
+          "caption": "={{ $json.aciklama }}"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        3728,
+        288
+      ],
+      "id": "f0814658-0787-49f8-88b9-ad2f7231fb5a",
+      "name": "QR gonder",
+      "webhookId": "56e872ba-6338-4329-86ab-62914d7dc460",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
     }
   ],
   "pinData": {},
@@ -1216,6 +1254,28 @@
           }
         ]
       ]
+    },
+    "Kaydedildi": {
+      "main": [
+        [
+          {
+            "node": "QR hazirla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "QR hazirla": {
+      "main": [
+        [
+          {
+            "node": "QR gonder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -1223,7 +1283,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "1a41fb52-daa4-4047-b2a4-60faaef12856",
+  "versionId": "d138569c-782c-49a1-b4e5-8dd1071373fb",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"

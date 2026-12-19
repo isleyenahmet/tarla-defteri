@@ -50,7 +50,13 @@
   - İş akışı `03 - Sabah Hatirlatici`: Her sabah 08:00 → Katalogu oku → Katalog topla → Defteri oku (ilaclama, tüm çiftçiler) → Defter topla → Sabah raporu [src/n8n/sabah_raporu.js] → Raporu gonder
   - Test: elle tetiklendi, rapor Telegram'a geldi (🔴 P1 13 gün, 🔴 P2 6 gün, 🟡 P3 doğrulanamadı) ✅
   - Not: Zamanlanmış görev yalnızca bilgisayar + n8n açıkken çalışır; sunumda elle tetiklenecek. Gerçek kullanımda 7/24 sunucu gerekir.
-- [ ] 2.7 Hasat partisi → QR + izlenebilirlik sayfası
+- [x] 2.7 Hasat partisi → QR + izlenebilirlik sayfası – 19.12.2026
+  - `islemler`'e `parti_no` eklendi; Kayitlari hazirla v3 hasada tahmin edilemeyen parti no veriyor (TD-261219-P2-FZU62G)
+  - 02 onayla yolu: Kaydedildi → QR hazirla [src/n8n/qr_hazirla.js] → QR gonder (Telegram Send Photo, QR: api.qrserver.com)
+  - Yeni iş akışı `04 - Parti Sayfasi`: Webhook GET /webhook/parti?no=… → Partiyi bul → Gecmisi oku → Gecmisi topla → Sayfayi olustur [src/n8n/parti_sayfasi.js] → Respond to Webhook (text/html; utf-8)
+  - Test: erken hasat (P2, 800 kg) → QR telefonda okutuldu → "Ürün Pasaportu" kırmızı rozetle açıldı ✅
+  - Not: ngrok ücretsiz planda tarayıcıdan ilk girişte uyarı sayfası çıkar ("Visit Site"); gerçek kullanımda kendi alan adı gerekir
+  - Küçük iyileştirme adayı: birim normalizasyonu ("kilo" → "kg")
 - [ ] 2.8 Aylık ÜKD raporu
 - [ ] 2.9 (Bonus) İlaç kutusu karekodu / etiket fotoğrafından ilaç tanıma
 
