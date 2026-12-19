@@ -1,0 +1,229 @@
+{
+  "name": "03 - Sabah Hatirlatici",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 8
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -416,
+        144
+      ],
+      "id": "667823bf-b4c0-46a2-b291-55922807c29a",
+      "name": "Her sabah 08:00"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "Qht6IBdx5RYnMRnU",
+          "mode": "list",
+          "cachedResultName": "ilac_katalogu",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/Qht6IBdx5RYnMRnU"
+        },
+        "filters": {
+          "conditions": []
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        -192,
+        144
+      ],
+      "id": "953a2567-3e4d-4a88-aed3-3b06ae8c8f3e",
+      "name": "Katalogu oku",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "katalog",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        32,
+        144
+      ],
+      "id": "638b73d2-4599-4efd-a41d-b38f90d02233",
+      "name": "Katalog topla"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "mf9gfEm9lpodxn3h",
+          "mode": "list",
+          "cachedResultName": "islemler",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/mf9gfEm9lpodxn3h"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "islem_tipi",
+              "keyValue": "ilaclama"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        256,
+        144
+      ],
+      "id": "7a04ef05-9761-44db-92bf-0be9501e7099",
+      "name": "Defteri oku",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "defter",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        480,
+        144
+      ],
+      "id": "9c9a3d63-2d3d-4fb2-8b3f-7d8afcbe80cb",
+      "name": "Defter topla"
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code düğümü: \"Sabah raporu\"   (iş akışı: 03 - Sabah Hatirlatici)\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Her sabah, her çiftçi (chat_id) için parsellerin hasat durumunu hesaplayıp\n// Telegram'a gidecek mesajı hazırlamak. Hesap tamamen kodla yapılır (LLM yok).\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Katalog topla → ilac_katalogu tablosu (json.katalog)\n//   Defter topla  → tüm onaylı ilaçlama kayıtları (json.defter)\n//\n// Çıktı: her çiftçi için bir öğe → { chat_id, mesaj }\n//\n// Sürüm: v1 (18.12.2026)\n\n// Şimdilik sabit; ileride \"parseller\" tablosundan okunacak.\nconst PARSELLER = [1, 2, 3];\n\nconst BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');\nconst gg = (t) => t.toFormat('dd.MM.yyyy');\n\nconst katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);\nconst defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih && r.chat_id);\n\n// ---- Bulanık ilaç eşleştirme (ayristir_ve_ozetle.js ile aynı mantık) ----\nfunction sadelestir(metin) {\n  return String(metin ?? '')\n    .toLocaleLowerCase('tr-TR')\n    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');\n}\nconst anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');\nfunction mesafe(a, b) {\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n  }\n  return d[a.length][b.length];\n}\nfunction ilacBul(duyulan) {\n  const k = anahtar(duyulan);\n  if (!k) return null;\n  let enIyi = null;\n  let enAz = Infinity;\n  for (const r of katalog) {\n    const m = mesafe(k, anahtar(r.ilac_adi));\n    if (m < enAz) { enAz = m; enIyi = r; }\n  }\n  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;\n  return enIyi && enAz <= esik ? enIyi : null;\n}\n\n// ---- Bir çiftçinin bir parseli için durum ----\nfunction parselDurumu(kayitlar, parselNo) {\n  let enGec = null;\n  const bilinmeyen = [];\n  for (const r of kayitlar) {\n    if (Number(r.parsel_no) !== Number(parselNo)) continue;\n    const k = ilacBul(r.ilac_adi);\n    const ilaclama = DateTime.fromISO(String(r.tarih), { zone: 'Europe/Istanbul' }).startOf('day');\n    if (!ilaclama.isValid) continue;\n    if (!k) {\n      bilinmeyen.push(`\"${r.ilac_adi || 'adı yok'}\" (${gg(ilaclama)})`);\n      continue;\n    }\n    const t = ilaclama.plus({ days: Number(k.bekleme_suresi_gun) || 0 });\n    if (!enGec || t > enGec.tarih) enGec = { tarih: t, ilac: k.ilac_adi };\n  }\n\n  if (enGec && enGec.tarih > BUGUN) {\n    const kalan = Math.round(enGec.tarih.diff(BUGUN, 'days').days);\n    let satir = `🔴 Parsel ${parselNo}: ${kalan} gün daha bekle (en erken hasat: ${gg(enGec.tarih)} – ${enGec.ilac})`;\n    if (bilinmeyen.length) satir += `\\n     ⚠️ Ayrıca doğrulanamayan: ${bilinmeyen.join(', ')}`;\n    return { satir, sira: 1 };\n  }\n  if (bilinmeyen.length) {\n    return { satir: `🟡 Parsel ${parselNo}: bekleme süresi doğrulanamadı – ${bilinmeyen.join(', ')} katalogda yok`, sira: 2 };\n  }\n  if (enGec && enGec.tarih.hasSame(BUGUN, 'day')) {\n    return { satir: `🎉 Parsel ${parselNo}: BUGÜNDEN İTİBAREN hasada uygun! (${enGec.ilac} bekleme süresi doldu)`, sira: 0 };\n  }\n  if (enGec) {\n    return { satir: `🟢 Parsel ${parselNo}: hasada uygun (bekleme süresi ${gg(enGec.tarih)} tarihinde doldu)`, sira: 3 };\n  }\n  return { satir: `⚪ Parsel ${parselNo}: kayıtlı ilaçlama yok`, sira: 4 };\n}\n\n// ---- Her çiftçi için bir mesaj ----\nconst ciftciler = [...new Set(defter.map((r) => String(r.chat_id)))];\n\nreturn ciftciler.map((chatId) => {\n  const kayitlar = defter.filter((r) => String(r.chat_id) === chatId);\n  const durumlar = PARSELLER.map((p) => parselDurumu(kayitlar, p)).sort((a, b) => a.sira - b.sira);\n  const mesaj =\n    `☀️ Günaydın! Tarla durumu – ${gg(BUGUN)}\\n\\n` +\n    durumlar.map((d) => d.satir).join('\\n') +\n    '\\n\\n(Karar destek bilgisidir; ürün etiketi esastır.)';\n  return { json: { chat_id: chatId, mesaj } };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        704,
+        144
+      ],
+      "id": "3316a054-329a-4e7f-b316-f0eb1a6a1d5b",
+      "name": "Sabah raporu"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.mesaj }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        928,
+        144
+      ],
+      "id": "d537985a-48cc-4821-a1ee-86157b38c7fc",
+      "name": "Raporu gonder",
+      "webhookId": "31c8f856-1af1-4018-9ff6-c0994062a04f",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Katalogu oku": {
+      "main": [
+        [
+          {
+            "node": "Katalog topla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Katalog topla": {
+      "main": [
+        [
+          {
+            "node": "Defteri oku",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Defteri oku": {
+      "main": [
+        [
+          {
+            "node": "Defter topla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Her sabah 08:00": {
+      "main": [
+        [
+          {
+            "node": "Katalogu oku",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Defter topla": {
+      "main": [
+        [
+          {
+            "node": "Sabah raporu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sabah raporu": {
+      "main": [
+        [
+          {
+            "node": "Raporu gonder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "19d0af2b-2c0c-47e0-83f0-4d4789289674",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"
+  },
+  "nodeGroups": [],
+  "id": "97G4ctqAClGpHPz5",
+  "tags": []
+}

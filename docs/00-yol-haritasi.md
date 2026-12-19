@@ -45,7 +45,11 @@
   - Ajan → Katalogu oku → Katalog topla → Defteri oku → Defter topla → Kaydi coz ve ozetle v3.0
   - Bulanık ilaç eşleştirme (Levenshtein), güvenli hasat tarihi, erken hasat 🚫 uyarısı (engellemez, `bekleme_uyuldu=hayir`), katalogda olmayan ilaç ⚠️
   - Testler: "test b"→TEST-B + 01.01.2027 ✅ | erken hasat "13 gün daha" ✅ | bilinmeyen ilaçlı parselde hasat "doğrulayamadım" ✅
-- [ ] 2.6 Sabah hatırlatıcısı (zamanlanmış akış)
+- [x] 2.6 Sabah hatırlatıcısı (zamanlanmış akış) – 19.12.2026
+  - n8n saat dilimi: `GENERIC_TIMEZONE=Europe/Istanbul`, `TZ=Europe/Istanbul` (Ubuntu `~/tarla/n8n/.env`)
+  - İş akışı `03 - Sabah Hatirlatici`: Her sabah 08:00 → Katalogu oku → Katalog topla → Defteri oku (ilaclama, tüm çiftçiler) → Defter topla → Sabah raporu [src/n8n/sabah_raporu.js] → Raporu gonder
+  - Test: elle tetiklendi, rapor Telegram'a geldi (🔴 P1 13 gün, 🔴 P2 6 gün, 🟡 P3 doğrulanamadı) ✅
+  - Not: Zamanlanmış görev yalnızca bilgisayar + n8n açıkken çalışır; sunumda elle tetiklenecek. Gerçek kullanımda 7/24 sunucu gerekir.
 - [ ] 2.7 Hasat partisi → QR + izlenebilirlik sayfası
 - [ ] 2.8 Aylık ÜKD raporu
 - [ ] 2.9 (Bonus) İlaç kutusu karekodu / etiket fotoğrafından ilaç tanıma
