@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/bot-avatar.png" alt="Sesli Tarla Defteri" width="140">
+  <img src="assets/bot-avatar-yuvarlak.png" alt="Sesli Tarla Defteri" width="140">
 </p>
 
 <h1 align="center">🌾 Sesli Tarla Defteri</h1>
@@ -16,6 +16,25 @@ n8n · Google Gemini · Telegram</p>
 Sistem sesi yazıya döker, cümleden **tarih, parsel, işlem, ilaç ve miktarı** çıkarır, eksik bilgiyi sorar ve çiftçinin onayından sonra deftere yazar. İlacın hasat öncesi **bekleme süresini** katalogdan bulup en erken güvenli hasat tarihini hesaplar, erken hasatta uyarır ve her hasat partisi için **QR kodlu bir Ürün Pasaportu** üretir.
 
 > ⚠️ Bu proje bir **karar destek aracıdır**. Bekleme süreleri ve dozlar için her zaman ürün etiketi esastır. Depodaki ilaç kataloğu kurgusaldır (TEST-A, TEST-B).
+
+## Nasıl görünüyor?
+
+<table>
+  <tr>
+    <td align="center" width="25%"><img src="assets/ekran-1-sesli-kayit.svg" alt="Sesli mesajla ilaçlama kaydı ve onay" width="200"></td>
+    <td align="center" width="25%"><img src="assets/ekran-2-erken-hasat.svg" alt="Erken hasat uyarısı ve QR kodlu parti etiketi" width="200"></td>
+    <td align="center" width="25%"><img src="assets/ekran-3-sabah-hatirlatmasi.svg" alt="Her sabah gelen tarla durumu hatırlatması" width="200"></td>
+    <td align="center" width="25%"><img src="assets/ekran-4-aylik-rapor.svg" alt="/rapor komutuyla gelen aylık Excel defteri" width="200"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>1. Sesli kayıt</b><br><sub>Parsel, ilaç ve miktar anlaşılır; güvenli hasat tarihi hesaplanır</sub></td>
+    <td align="center"><b>2. Erken hasat</b><br><sub>Bekleme süresi dolmadıysa uyarır; partiye QR kod verir</sub></td>
+    <td align="center"><b>3. Sabah hatırlatması</b><br><sub>Her gün 08:00'de parsel başına kalan gün</sub></td>
+    <td align="center"><b>4. Aylık rapor</b><br><sub><code>/rapor</code> ile Üretici Kayıt Defteri Excel olarak gelir</sub></td>
+  </tr>
+</table>
+
+<sub>Ekranlar temsilîdir; mesaj biçimleri botun gerçek çıktılarından alınmıştır. Örneklerdeki ilaç adları kurgusaldır.</sub>
 
 ## Özellikler
 
