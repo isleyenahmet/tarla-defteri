@@ -9,7 +9,7 @@
 // Sürüm: v1 (19.12.2026)
 
 // ngrok sabit adresin (N8N_WEBHOOK_URL ile aynı). Adres değişirse yalnızca burayı güncelle.
-const SITE = 'https://rift-reaction-oil.ngrok-free.dev';
+const SITE = 'https://SENIN-ALAN-ADIN.ngrok-free.dev';  // <- kendi ngrok/sunucu adresini yaz
 
 const hasatlar = $('Kayitlari hazirla')
   .all()

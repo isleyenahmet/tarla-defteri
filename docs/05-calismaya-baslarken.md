@@ -11,7 +11,7 @@ Bilgisayar açıldıktan sonra:
    ```
 4. **2. sekme – tünel** (Ubuntu penceresinde üstteki **+** ile yeni sekme aç):
    ```bash
-   ngrok http 5678 --url https://rift-reaction-oil.ngrok-free.dev
+   ngrok http 5678 --url https://SENIN-ALAN-ADIN.ngrok-free.dev
    ```
    `Session Status: online` görünmeli. Bu sekme açık kaldığı sürece Telegram mesajları n8n'e ulaşır. **Bu sekmeye başka komut yazma.**
 5. n8n'i her zaman **http://localhost:5678** adresinden kullan (tünel adresinden değil).

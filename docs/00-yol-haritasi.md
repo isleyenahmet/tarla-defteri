@@ -18,7 +18,7 @@
 - [x] n8n 3.6.5 kuruldu (Ubuntu `~/tarla/n8n`, `docker compose -f ./n8n/compose.yml up -d`)
 - [x] n8n sahip hesabı oluşturuldu (güçlü şifre) + ücretsiz lisans
 - [x] Telegram botu (@BotFather → token → `.env`) + profil resmi (`assets/bot-avatar.png`)
-- [x] Tünel: ngrok, sabit adres `https://rift-reaction-oil.ngrok-free.dev`
+- [x] Tünel: ngrok, sabit adres `https://SENIN-ALAN-ADIN.ngrok-free.dev`
 - [x] `N8N_WEBHOOK_URL` + `N8N_PROXY_HOPS=1` → Ubuntu `~/tarla/n8n/.env` (yedek: `.env.yedek`)
 - [ ] Google Sheets dosyası + n8n Google kimlik bilgisi
 - [ ] Git deposu + GitHub (`.env` repoya girmediği kontrol edildi)
