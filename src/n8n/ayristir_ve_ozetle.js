@@ -10,8 +10,12 @@
 //   Ayristirici Ajan   → Gemini cevabı
 //   Katalog topla      → ilac_katalogu tablosu (tek listede: json.katalog)
 //   Defter topla       → bu sohbetin onaylı ilaçlama kayıtları (tek listede: json.defter)
+//   Parsel topla       → parseller tablosu (tek listede: json.parseller)
 //
-// Sürüm: v3.0 (18.12.2026)
+// Sürüm: v3.2 (21.12.2026)
+//   v3.2 – Parseller "parseller" tablosundan okunuyor (Parsel topla). Parsel adı/ürünle anlatılırsa
+//          ("ev önündeki domates", "elmalar") parsel numarasına çevriliyor; belirsizse soruluyor.
+//   v3.1 – Birim standartlaştırma: "kilo/kilogram" → kg, "gram/gr" → g, "litre/lt" → l, "çuval" → çuval ...
 //   v3.0 – Bekleme süresi kontrolü: ilaç adı katalogla bulanık eşleştiriliyor ("test b" → TEST-B),
 //          ilaçlamada en erken güvenli hasat tarihi hesaplanıyor, hasatta defter + katalogla
 //          bekleme süresi kontrol ediliyor, katalogda olmayan ilaç bildiriliyor.
@@ -20,8 +24,39 @@
 //   v2.1 – Sağlam JSON çözme.  v2.0 – Konuşma hafızası alanları.
 //   v1.2 – Tarih çözümleme.     v1.1 – Uyarı varken "bilgiler tam" denmesi düzeltildi.  v1 – İlk sürüm.
 
-// Şimdilik sabit; ileride "parseller" tablosundan okunacak.
-const KAYITLI_PARSELLER = [1, 2, 3];
+// ---------- Parseller (v3.2): "parseller" tablosundan ----------
+// Tablo okunamazsa (düğüm yoksa / boşsa) yedek olarak data/parseller.csv'deki değerler kullanılır.
+const YEDEK_PARSELLER = [
+  { parsel_no: 1, parsel_adi: 'Yukarı bahçe', urun: 'elma' },
+  { parsel_no: 2, parsel_adi: 'Dere kenarı', urun: 'patates' },
+  { parsel_no: 3, parsel_adi: 'Ev önü', urun: 'domates' },
+];
+let PARSELLER = [];
+try {
+  PARSELLER = ($('Parsel topla').first().json.parseller || []).filter((r) => r && r.parsel_no != null);
+} catch (e) { /* düğüm yoksa yedeğe düş */ }
+if (!PARSELLER.length) PARSELLER = YEDEK_PARSELLER;
+const PARSEL = Object.fromEntries(PARSELLER.map((r) => [Number(r.parsel_no), r]));
+const KAYITLI_PARSELLER = Object.keys(PARSEL).map(Number).sort((a, b) => a - b);
+const parselEtiketi = (no) => {
+  const r = PARSEL[Number(no)];
+  return r ? `${no} (${[r.parsel_adi, r.urun].filter(Boolean).join(' · ')})` : String(no);
+};
+const parselListesi = () =>
+  PARSELLER.map((r) => `${r.parsel_no} – ${r.parsel_adi || 'adsız'}${r.urun ? ` (${r.urun})` : ''}`).join(', ');
+
+// "ev önündeki domatese" → aday parseller. Türkçe ekleri için kelime başı (önek) eşleştirmesi yapılır.
+function parselBul(ifade) {
+  const kelimeler = sadelestir(ifade).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
+  const varMi = (w) => kelimeler.some((k) => k.startsWith(w) || (w.length > 3 && k.startsWith(w.slice(0, -1))));
+  return PARSELLER.filter((r) => {
+    const ad = sadelestir(r.parsel_adi).replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w.length >= 2);
+    const urun = sadelestir(r.urun).replace(/[^a-z0-9]/g, '');
+    const adUyar = ad.length > 0 && ad.every(varMi);
+    const urunUyar = urun.length >= 3 && varMi(urun);
+    return adUyar || urunUyar;
+  });
+}
 
 const ETIKET = {
   ilaclama: '🧪 İlaçlama',
@@ -90,6 +125,27 @@ function tarihCoz(ifade) {
     return { tarih: BUGUN, varsayilan: false };
   }
   return { tarih: null, varsayilan: false };
+}
+
+// ---------- Birim standartlaştırma (v3.1) ----------
+// Ajan bazen çiftçinin kelimesini aynen yazıyor ("800 kilo"). Defterde tek tip birim olsun.
+const BIRIMLER = {
+  kg: ['kg', 'kilo', 'kilogram', 'kilogr', 'kgr'],
+  g: ['g', 'gr', 'gram', 'grm'],
+  ton: ['ton'],
+  l: ['l', 'lt', 'litre', 'liter'],
+  ml: ['ml', 'mililitre', 'mililiter', 'cc'],
+  'çuval': ['cuval', 'cuvallar'],
+  kasa: ['kasa', 'kasalar'],
+  adet: ['adet', 'tane'],
+  dakika: ['dk', 'dakika'],
+  saat: ['saat', 'sa'],
+};
+function birimDuzelt(b) {
+  if (b == null || String(b).trim() === '') return b ?? null;
+  const k = sadelestir(b).replace(/[^a-z]/g, '');
+  for (const [std, esler] of Object.entries(BIRIMLER)) if (esler.includes(k)) return std;
+  return String(b).trim(); // Tanımadığımız birimi olduğu gibi bırak
 }
 
 // ---------- İlaç kataloğu ve bulanık eşleştirme (v3.0) ----------
@@ -161,6 +217,18 @@ const notlar = [];      // Kayıt yine onaya sunulur, ama çiftçi bilgilendiril
 
 // ---------- 1. tur: tarih ve ilaç eşleştirme ----------
 for (const i of islemler) {
+  i.birim = birimDuzelt(i.birim);
+  if (i.parsel_no == null && i.parsel_adi_duyulan) {
+    const adaylar = parselBul(i.parsel_adi_duyulan);
+    if (adaylar.length === 1) {
+      i.parsel_no = Number(adaylar[0].parsel_no);
+      i._parselKaynak = i.parsel_adi_duyulan;
+    } else if (adaylar.length > 1) {
+      i._parselBelirsiz = adaylar.map((r) => parselEtiketi(r.parsel_no)).join(' mi, ') + ' mi?';
+    } else {
+      i._parselBilinmiyor = true;
+    }
+  }
   const { tarih, varsayilan } = tarihCoz(i.tarih_ifadesi);
   i._tarih = tarih;
   i._varsayilan = varsayilan;
@@ -205,8 +273,11 @@ function parselGuvenliHasat(parselNo) {
 const satirlar = islemler.map((i) => {
   const parca = [];
   const parsel =
-    i.parsel_no != null ? String(i.parsel_no) : i.parsel_adi_duyulan ? `"${i.parsel_adi_duyulan}"` : '❔';
+    i.parsel_no != null ? parselEtiketi(i.parsel_no) : i.parsel_adi_duyulan ? `"${i.parsel_adi_duyulan}"` : '❔';
   parca.push(`${ETIKET[i.islem_tipi] || i.islem_tipi} – Parsel ${parsel}`);
+  if (i._parselKaynak) parca.push(`   ("${i._parselKaynak}" → Parsel ${i.parsel_no} olarak anladım)`);
+  if (i._parselBelirsiz) engelleyici.push(`⚠️ "${i.parsel_adi_duyulan}" birden fazla parsele uyuyor: Parsel ${i._parselBelirsiz}`);
+  if (i._parselBilinmiyor) engelleyici.push(`⚠️ "${i.parsel_adi_duyulan}" hangi parsel, anlayamadım. Kayıtlı parsellerin: ${parselListesi()}.`);
 
   // Tarih
   if (i._varsayilan) parca.push(`   Tarih: bugün (${gg(i._tarih)}) – tarih söylenmedi`);
@@ -235,7 +306,7 @@ const satirlar = islemler.map((i) => {
 
   // Parsel kayıtlı mı?
   if (i.parsel_no != null && !KAYITLI_PARSELLER.includes(Number(i.parsel_no))) {
-    engelleyici.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${KAYITLI_PARSELLER.join(', ')}.`);
+    engelleyici.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${parselListesi()}.`);
   }
 
   // İlaçlama → güvenli hasat tarihi
@@ -305,7 +376,7 @@ if (kayit.niyet === 'kayit' && satirlar.length > 0) {
 }
 
 // Geçici alanları temizle (hafızaya yalnızca düz veri yazılsın)
-for (const i of islemler) { delete i._tarih; delete i._varsayilan; }
+for (const i of islemler) { delete i._tarih; delete i._varsayilan; delete i._parselKaynak; delete i._parselBelirsiz; delete i._parselBilinmiyor; }
 
 const kayitJson = JSON.stringify({
   ...kayit,

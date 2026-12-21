@@ -6,16 +6,29 @@
 // Girdiler (düğüm adlarıyla okunur):
 //   Partiyi bul    → islemler tablosunda parti_no'su eşleşen hasat satırı (yoksa boş öğe)
 //   Gecmisi topla  → aynı çiftçinin tüm kayıtları (tek listede: json.gecmis)
+//   Parsel topla   → parseller tablosu (tek listede: json.parseller)
 //
 // Çıktı: { html, bulundu }
 //
 // Güvenlik: Sayfa herkese açık. chat_id, ham metin gibi kişisel bilgiler gösterilmez;
 // tüm metinler HTML'e kaçış karakterleriyle (escape) yazılır.
 //
-// Sürüm: v1 (19.12.2026)
+// Sürüm: v2 (21.12.2026)
+//   v2 – Ürün ve parsel adı "parseller" tablosundan (Parsel topla).
+//   v1 – İlk sürüm.
 
-// Şimdilik sabit (data/parseller.csv ile aynı); ileride "parseller" tablosundan okunacak.
-const PARSEL_URUN = { 1: 'Elma', 2: 'Patates', 3: 'Domates' };
+const YEDEK_PARSELLER = [
+  { parsel_no: 1, parsel_adi: 'Yukarı bahçe', urun: 'elma' },
+  { parsel_no: 2, parsel_adi: 'Dere kenarı', urun: 'patates' },
+  { parsel_no: 3, parsel_adi: 'Ev önü', urun: 'domates' },
+];
+let PARSEL_TABLOSU = [];
+try {
+  PARSEL_TABLOSU = ($('Parsel topla').first().json.parseller || []).filter((r) => r && r.parsel_no != null);
+} catch (e) { /* düğüm yoksa yedeğe düş */ }
+if (!PARSEL_TABLOSU.length) PARSEL_TABLOSU = YEDEK_PARSELLER;
+const PARSEL = Object.fromEntries(PARSEL_TABLOSU.map((r) => [Number(r.parsel_no), r]));
+const buyukHarf = (t) => (t ? t.charAt(0).toLocaleUpperCase('tr-TR') + t.slice(1) : t);
 const GECMIS_GUN = 180; // Hasattan önceki kaç günlük işlem gösterilsin
 
 const parti = $('Partiyi bul').first().json || {};
@@ -115,7 +128,8 @@ const olayHtml = olaylar.length
       .join('')
   : '<p class="bos">Bu parsel için son 6 ayda kayıtlı işlem yok.</p>';
 
-const urun = PARSEL_URUN[parti.parsel_no] || 'Ürün';
+const parselBilgi = PARSEL[Number(parti.parsel_no)] || {};
+const urun = buyukHarf(parselBilgi.urun) || 'Ürün';
 const link = `https://rift-reaction-oil.ngrok-free.dev/webhook/parti?no=${encodeURIComponent(parti.parti_no)}`;
 const qr = 'https://api.qrserver.com/v1/create-qr-code/?size=320x320&margin=10&data=' + encodeURIComponent(link);
 
@@ -126,7 +140,7 @@ const govde = `
   <div class="izgara">
     <div class="kutu"><b>Hasat tarihi</b><span>${tarihYaz(parti.tarih)}</span></div>
     <div class="kutu"><b>Miktar</b><span>${miktarYaz(parti.miktar, parti.birim) || '—'}</span></div>
-    <div class="kutu"><b>Parsel</b><span>${kac(parti.parsel_no)} numaralı parsel</span></div>
+    <div class="kutu"><b>Parsel</b><span>${kac(parti.parsel_no)}${parselBilgi.parsel_adi ? ` – ${kac(parselBilgi.parsel_adi)}` : ' numaralı parsel'}</span></div>
     <div class="kutu"><b>Kayıt</b><span>${parti.kaynak === 'ses' ? '🎙️ Sesli beyan' : '⌨️ Yazılı beyan'}</span></div>
   </div>
 </div>

@@ -175,12 +175,12 @@
     {
       "parameters": {
         "mode": "runOnceForEachItem",
-        "jsCode": "// n8n Code düğümü: \"Kaydi coz ve ozetle\"\n// Mod: Run Once for Each Item  |  Dil: JavaScript\n//\n// Görevi: Ayrıştırıcı Ajan'ın (Gemini) cevabındaki JSON'u çözmek, kodla doğrulamak,\n// ilaç kataloğu ve tarla defteriyle karşılaştırmak ve çiftçiye gidecek özeti hazırlamak.\n// Tasarım kuralı: LLM hesap yapmaz. Tarih, bekleme süresi, eşleştirme ve doğrulama burada, kodla yapılır.\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Karar ver          → son mesaj, birikmiş metin, chat_id, kaynak\n//   Ayristirici Ajan   → Gemini cevabı\n//   Katalog topla      → ilac_katalogu tablosu (tek listede: json.katalog)\n//   Defter topla       → bu sohbetin onaylı ilaçlama kayıtları (tek listede: json.defter)\n//\n// Sürüm: v3.0 (18.12.2026)\n//   v3.0 – Bekleme süresi kontrolü: ilaç adı katalogla bulanık eşleştiriliyor (\"test b\" → TEST-B),\n//          ilaçlamada en erken güvenli hasat tarihi hesaplanıyor, hasatta defter + katalogla\n//          bekleme süresi kontrol ediliyor, katalogda olmayan ilaç bildiriliyor.\n//          Engelleyici uyarılar (kayıt eksik sayılır) ile bilgi notları (kayıt yine onaya sunulur) ayrıldı.\n//          Katalogda olmayan ilaçla ilaçlanmış parselde hasat \"güvenli\" sayılmaz (bekleme_uyuldu: bilinmiyor).\n//   v2.1 – Sağlam JSON çözme.  v2.0 – Konuşma hafızası alanları.\n//   v1.2 – Tarih çözümleme.     v1.1 – Uyarı varken \"bilgiler tam\" denmesi düzeltildi.  v1 – İlk sürüm.\n\n// Şimdilik sabit; ileride \"parseller\" tablosundan okunacak.\nconst KAYITLI_PARSELLER = [1, 2, 3];\n\nconst ETIKET = {\n  ilaclama: '🧪 İlaçlama',\n  gubreleme: '🌱 Gübreleme',\n  sulama: '💧 Sulama',\n  hasat: '🧺 Hasat',\n  diger: '📌 Diğer',\n};\n\n// ---------- Yardımcılar ----------\nconst BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');\n\nfunction sadelestir(metin) {\n  return String(metin ?? '')\n    .toLocaleLowerCase('tr-TR')\n    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');\n}\nconst gg = (t) => t.toFormat('dd.MM.yyyy');\nconst sayi = (n) => Number(n).toLocaleString('tr-TR');\n\n// ---------- Tarih çözümleme (v1.2) ----------\nconst GUNLER = [\n  ['cumartesi', 6], ['pazartesi', 1], ['carsamba', 3], ['persembe', 4],\n  ['sali', 2], ['cuma', 5], ['pazar', 7],\n];\nconst SAYILAR = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10 };\nconst AYLAR = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz',\n  'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];\n\nfunction tarihCoz(ifade) {\n  if (ifade == null || String(ifade).trim() === '') return { tarih: BUGUN, varsayilan: true };\n  const s = sadelestir(ifade);\n\n  if (/(evvelsi|onceki) gun/.test(s)) return { tarih: BUGUN.minus({ days: 2 }), varsayilan: false };\n  if (/\\bdun\\b/.test(s)) return { tarih: BUGUN.minus({ days: 1 }), varsayilan: false };\n  if (/\\byarin\\b/.test(s)) return { tarih: BUGUN.plus({ days: 1 }), varsayilan: false };\n\n  const once = s.match(/(\\d+|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on)\\s+gun\\s+once/);\n  if (once) {\n    const n = /\\d+/.test(once[1]) ? Number(once[1]) : SAYILAR[once[1]];\n    return { tarih: BUGUN.minus({ days: n }), varsayilan: false };\n  }\n\n  const ayli = s.match(/(\\d{1,2})\\s+(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)(?:\\s+(\\d{4}))?/);\n  const noktali = s.match(/\\b(\\d{1,2})[./](\\d{1,2})(?:[./](\\d{2,4}))?\\b/);\n  if (ayli || noktali) {\n    const gun = Number((ayli || noktali)[1]);\n    const ay = ayli ? AYLAR.indexOf(ayli[2]) + 1 : Number(noktali[2]);\n    let yil = Number((ayli ? ayli[3] : noktali[3]) || BUGUN.year);\n    if (yil < 100) yil += 2000;\n    const t = DateTime.fromObject({ year: yil, month: ay, day: gun }, { zone: 'Europe/Istanbul' });\n    if (t.isValid) return { tarih: t, varsayilan: false };\n  }\n\n  for (const [ad, no] of GUNLER) {\n    if (s.includes(ad)) {\n      let fark = (BUGUN.weekday - no + 7) % 7;\n      if (fark === 0 && s.includes('gecen')) fark = 7;\n      return { tarih: BUGUN.minus({ days: fark }), varsayilan: false };\n    }\n  }\n\n  // \\bgece\\b: \"geçen\" kelimesindeki \"gece\" ile karışmasın\n  if (/(bugun|sabah|ogle|aksam|\\bgece\\b|az once|simdi|demin)/.test(s)) {\n    return { tarih: BUGUN, varsayilan: false };\n  }\n  return { tarih: null, varsayilan: false };\n}\n\n// ---------- İlaç kataloğu ve bulanık eşleştirme (v3.0) ----------\nconst katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);\nconst defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih);\n\n// \"TEST-B\", \"test b\", \"Test B\" → \"testb\"\nconst anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');\n\nfunction mesafe(a, b) {\n  // Levenshtein: bir kelimeyi diğerine çevirmek için gereken en az harf değişikliği\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n  }\n  return d[a.length][b.length];\n}\n\n// Döner: katalog satırı veya null. Kısa adlarda tam eşleşme, uzun adlarda 1-2 harf hata payı.\nfunction ilacBul(duyulan) {\n  const k = anahtar(duyulan);\n  if (!k) return null;\n  let enIyi = null;\n  let enAz = Infinity;\n  for (const r of katalog) {\n    const m = mesafe(k, anahtar(r.ilac_adi));\n    if (m < enAz) { enAz = m; enIyi = r; }\n  }\n  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;\n  return enIyi && enAz <= esik ? enIyi : null;\n}\n\n// ---------- Ajan cevabını çöz (v2.1) ----------\nconst girdi = $('Karar ver').first().json;\nconst ajan = $('Ayristirici Ajan').first().json;\nconst parcalar = Array.isArray(ajan?.content?.parts) ? ajan.content.parts : [];\nconst cevap =\n  parcalar.map((p) => p?.text || '').join('\\n').trim() ||\n  ajan?.text ||\n  (typeof ajan?.content === 'string' ? ajan.content : '');\n\nlet kayit;\ntry {\n  const metin = String(cevap);\n  const ilk = metin.indexOf('{');\n  const son = metin.lastIndexOf('}');\n  kayit = JSON.parse(ilk >= 0 && son > ilk ? metin.slice(ilk, son + 1) : metin);\n} catch (e) {\n  return {\n    json: {\n      hata: true,\n      ham_metin: girdi.ham_metin,\n      kaynak: girdi.kaynak,\n      chat_id: girdi.chat_id,\n      ham_cevap: cevap,\n      durum: 'hata',\n      hafizaya_yaz: false,\n      ozet: '⚠️ Mesajını tam anlayamadım. Biraz daha açık şekilde tekrar söyler misin?',\n    },\n  };\n}\n\nconst islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];\nconst engelleyici = []; // Kayıt eksik sayılır, düzeltme istenir\nconst notlar = [];      // Kayıt yine onaya sunulur, ama çiftçi bilgilendirilir\n\n// ---------- 1. tur: tarih ve ilaç eşleştirme ----------\nfor (const i of islemler) {\n  const { tarih, varsayilan } = tarihCoz(i.tarih_ifadesi);\n  i._tarih = tarih;\n  i._varsayilan = varsayilan;\n  i.tarih = tarih ? tarih.toISODate() : null;\n\n  if (i.ilac_adi_duyulan) {\n    const r = ilacBul(i.ilac_adi_duyulan);\n    i.ilac_adi_katalog = r ? r.ilac_adi : null;\n    i.bekleme_suresi_gun = r ? Number(r.bekleme_suresi_gun) : null;\n  }\n  if (i.islem_tipi === 'ilaclama' && tarih && i.bekleme_suresi_gun != null) {\n    i.guvenli_hasat = tarih.plus({ days: i.bekleme_suresi_gun }).toISODate();\n  }\n}\n\n// Bir parselin en erken güvenli hasat tarihi: defterdeki onaylı ilaçlamalar + bu mesajdaki ilaçlamalar\nfunction parselGuvenliHasat(parselNo) {\n  const adaylar = [\n    ...defter.map((r) => ({ parsel_no: r.parsel_no, tarih: r.tarih, ilac: r.ilac_adi })),\n    ...islemler\n      .filter((i) => i.islem_tipi === 'ilaclama' && i.tarih)\n      .map((i) => ({ parsel_no: i.parsel_no, tarih: i.tarih, ilac: i.ilac_adi_katalog || i.ilac_adi_duyulan })),\n  ];\n  let enGec = null;\n  const bilinmeyen = []; // Katalogda olmayan ilaçla yapılmış ilaçlamalar: bekleme süresi doğrulanamaz\n  for (const a of adaylar) {\n    if (Number(a.parsel_no) !== Number(parselNo)) continue;\n    const r = ilacBul(a.ilac);\n    if (!r) {\n      bilinmeyen.push({ ilac: a.ilac || '(adı yok)', tarih: a.tarih });\n      continue;\n    }\n    const t = DateTime.fromISO(String(a.tarih), { zone: 'Europe/Istanbul' })\n      .startOf('day')\n      .plus({ days: Number(r.bekleme_suresi_gun) || 0 });\n    if (t.isValid && (!enGec || t > enGec.tarih)) enGec = { tarih: t, ilac: r.ilac_adi, ilaclama: a.tarih };\n  }\n  return { enGec, bilinmeyen };\n}\n\n// ---------- 2. tur: özet satırları ve kontroller ----------\nconst satirlar = islemler.map((i) => {\n  const parca = [];\n  const parsel =\n    i.parsel_no != null ? String(i.parsel_no) : i.parsel_adi_duyulan ? `\"${i.parsel_adi_duyulan}\"` : '❔';\n  parca.push(`${ETIKET[i.islem_tipi] || i.islem_tipi} – Parsel ${parsel}`);\n\n  // Tarih\n  if (i._varsayilan) parca.push(`   Tarih: bugün (${gg(i._tarih)}) – tarih söylenmedi`);\n  else if (i._tarih) parca.push(`   Tarih: ${i.tarih_ifadesi} (${gg(i._tarih)})`);\n  else {\n    parca.push(`   Tarih: ${i.tarih_ifadesi} (❔ tarih anlaşılamadı)`);\n    engelleyici.push(`⚠️ \"${i.tarih_ifadesi}\" ifadesinden tarihi çıkaramadım (ör. \"dün\", \"pazartesi\" ya da \"15 Aralık\" diyebilirsin).`);\n  }\n\n  // İlaç\n  if (i.islem_tipi === 'ilaclama' || i.ilac_adi_duyulan) {\n    if (!i.ilac_adi_duyulan) parca.push('   İlaç: ❔');\n    else if (i.ilac_adi_katalog) {\n      const farkli = sadelestir(i.ilac_adi_duyulan).trim() !== sadelestir(i.ilac_adi_katalog).trim();\n      parca.push(`   İlaç: ${i.ilac_adi_katalog}${farkli ? ` (\"${i.ilac_adi_duyulan}\" olarak duydum)` : ''}`);\n    } else {\n      parca.push(`   İlaç: ${i.ilac_adi_duyulan} (katalogda yok)`);\n      notlar.push(`⚠️ \"${i.ilac_adi_duyulan}\" ilaç kataloğunda yok, bekleme süresini hesaplayamadım. Lütfen ürün etiketini kontrol et.`);\n    }\n  }\n\n  // Miktar\n  if (i.miktar != null || ['ilaclama', 'gubreleme', 'hasat'].includes(i.islem_tipi)) {\n    parca.push(`   Miktar: ${i.miktar != null ? `${sayi(i.miktar)} ${i.birim || ''}`.trim() : '❔'}`);\n  }\n\n  // Parsel kayıtlı mı?\n  if (i.parsel_no != null && !KAYITLI_PARSELLER.includes(Number(i.parsel_no))) {\n    engelleyici.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${KAYITLI_PARSELLER.join(', ')}.`);\n  }\n\n  // İlaçlama → güvenli hasat tarihi\n  if (i.islem_tipi === 'ilaclama' && i.guvenli_hasat) {\n    const t = DateTime.fromISO(i.guvenli_hasat, { zone: 'Europe/Istanbul' });\n    parca.push(`   🛡️ En erken güvenli hasat: ${gg(t)} (bekleme süresi ${i.bekleme_suresi_gun} gün)`);\n  }\n\n  // Hasat → bekleme süresi doldu mu?\n  if (i.islem_tipi === 'hasat' && i.parsel_no != null && i._tarih) {\n    const { enGec: g, bilinmeyen } = parselGuvenliHasat(i.parsel_no);\n    if (g && i._tarih < g.tarih) {\n      i.bekleme_uyuldu = 'hayir';\n      const kalan = Math.round(g.tarih.diff(i._tarih, 'days').days);\n      notlar.push(\n        `🚫 DİKKAT: Parsel ${i.parsel_no} için bekleme süresi DOLMADI!\\n` +\n        `   Son ilaçlama: ${g.ilac} (${gg(DateTime.fromISO(String(g.ilaclama)))})\\n` +\n        `   En erken güvenli hasat: ${gg(g.tarih)} → ${kalan} gün daha beklemelisin.\\n` +\n        '   (Karar destek bilgisidir; ürün etiketi esastır.)'\n      );\n    } else if (bilinmeyen.length) {\n      // Bilinen ilaçlar açısından sorun yok ama katalogda olmayan ilaç var: \"güvenli\" deme\n      i.bekleme_uyuldu = 'bilinmiyor';\n      const liste = bilinmeyen.map((b) => `\"${b.ilac}\" (${gg(DateTime.fromISO(String(b.tarih)))})`).join(', ');\n      notlar.push(\n        `⚠️ Parsel ${i.parsel_no} için bekleme süresini doğrulayamadım: ${liste} ilaç kataloğunda yok.\\n` +\n        '   Hasattan önce bu ürünlerin etiketindeki bekleme süresini kontrol et.'\n      );\n    } else if (g) {\n      i.bekleme_uyuldu = 'evet';\n      parca.push(`   ✅ Bekleme süresi dolmuş (en erken güvenli hasat: ${gg(g.tarih)}).`);\n    } else {\n      i.bekleme_uyuldu = 'evet';\n      parca.push('   ✅ Bu parselde kayıtlı bir ilaçlama yok.');\n    }\n  }\n  return parca.join('\\n');\n});\n\n// ---------- Özet ve durum ----------\nlet ozet;\nlet durum = 'yok'; // eksik | onay_bekliyor | yok\nif (kayit.niyet === 'kayit' && satirlar.length > 0) {\n  ozet = '📝 Anladığım:\\n\\n' + satirlar.join('\\n\\n');\n  if (engelleyici.length) ozet += '\\n\\n' + engelleyici.join('\\n');\n  if (notlar.length) ozet += '\\n\\n' + notlar.join('\\n\\n');\n\n  if (kayit.sorulacak_soru) {\n    durum = 'eksik';\n    ozet += `\\n\\n❓ ${kayit.sorulacak_soru}`;\n  } else if (engelleyici.length) {\n    durum = 'eksik';\n    ozet += '\\n\\n❓ Uyarıdaki bilgiyi düzeltip tekrar söyler misin?';\n  } else {\n    durum = 'onay_bekliyor';\n    const riskli = islemler.some((i) => i.bekleme_uyuldu === 'hayir');\n    ozet += riskli ? '\\n\\n💾 Bu uyarıya rağmen kaydedeyim mi?' : '\\n\\n💾 Kaydedeyim mi?';\n  }\n} else if (kayit.niyet === 'soru') {\n  ozet = '🔎 Bunu bir soru olarak anladım. Sorgulama özelliği yakında eklenecek.';\n} else if (kayit.niyet === 'duzeltme') {\n  ozet = '✏️ Bunu bir düzeltme olarak anladım. Düzeltme özelliği yakında eklenecek.';\n} else {\n  ozet =\n    '👋 Merhaba! Tarlada yaptığın işi sesli ya da yazılı anlatabilirsin.\\n' +\n    'Örnek: \"Bugün 2 numaralı parsele 500 gram TEST-A attım.\"';\n}\n\n// Geçici alanları temizle (hafızaya yalnızca düz veri yazılsın)\nfor (const i of islemler) { delete i._tarih; delete i._varsayilan; }\n\nconst kayitJson = JSON.stringify({\n  ...kayit,\n  islemler,\n  birikmis_metin: girdi.ajan_metni,\n  kaynak: girdi.kaynak,\n});\n\nreturn {\n  json: {\n    ...kayit,\n    islemler,\n    ham_metin: girdi.ham_metin,\n    kaynak: girdi.kaynak,\n    chat_id: girdi.chat_id,\n    birikmis_metin: girdi.ajan_metni,\n    kayit_json: kayitJson,\n    uyarilar: engelleyici,\n    notlar,\n    durum,\n    hafizaya_yaz: durum === 'eksik' || durum === 'onay_bekliyor',\n    ozet,\n  },\n};\n"
+        "jsCode": "// n8n Code düğümü: \"Kaydi coz ve ozetle\"\n// Mod: Run Once for Each Item  |  Dil: JavaScript\n//\n// Görevi: Ayrıştırıcı Ajan'ın (Gemini) cevabındaki JSON'u çözmek, kodla doğrulamak,\n// ilaç kataloğu ve tarla defteriyle karşılaştırmak ve çiftçiye gidecek özeti hazırlamak.\n// Tasarım kuralı: LLM hesap yapmaz. Tarih, bekleme süresi, eşleştirme ve doğrulama burada, kodla yapılır.\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Karar ver          → son mesaj, birikmiş metin, chat_id, kaynak\n//   Ayristirici Ajan   → Gemini cevabı\n//   Katalog topla      → ilac_katalogu tablosu (tek listede: json.katalog)\n//   Defter topla       → bu sohbetin onaylı ilaçlama kayıtları (tek listede: json.defter)\n//   Parsel topla       → parseller tablosu (tek listede: json.parseller)\n//\n// Sürüm: v3.2 (21.12.2026)\n//   v3.2 – Parseller \"parseller\" tablosundan okunuyor (Parsel topla). Parsel adı/ürünle anlatılırsa\n//          (\"ev önündeki domates\", \"elmalar\") parsel numarasına çevriliyor; belirsizse soruluyor.\n//   v3.1 – Birim standartlaştırma: \"kilo/kilogram\" → kg, \"gram/gr\" → g, \"litre/lt\" → l, \"çuval\" → çuval ...\n//   v3.0 – Bekleme süresi kontrolü: ilaç adı katalogla bulanık eşleştiriliyor (\"test b\" → TEST-B),\n//          ilaçlamada en erken güvenli hasat tarihi hesaplanıyor, hasatta defter + katalogla\n//          bekleme süresi kontrol ediliyor, katalogda olmayan ilaç bildiriliyor.\n//          Engelleyici uyarılar (kayıt eksik sayılır) ile bilgi notları (kayıt yine onaya sunulur) ayrıldı.\n//          Katalogda olmayan ilaçla ilaçlanmış parselde hasat \"güvenli\" sayılmaz (bekleme_uyuldu: bilinmiyor).\n//   v2.1 – Sağlam JSON çözme.  v2.0 – Konuşma hafızası alanları.\n//   v1.2 – Tarih çözümleme.     v1.1 – Uyarı varken \"bilgiler tam\" denmesi düzeltildi.  v1 – İlk sürüm.\n\n// ---------- Parseller (v3.2): \"parseller\" tablosundan ----------\n// Tablo okunamazsa (düğüm yoksa / boşsa) yedek olarak data/parseller.csv'deki değerler kullanılır.\nconst YEDEK_PARSELLER = [\n  { parsel_no: 1, parsel_adi: 'Yukarı bahçe', urun: 'elma' },\n  { parsel_no: 2, parsel_adi: 'Dere kenarı', urun: 'patates' },\n  { parsel_no: 3, parsel_adi: 'Ev önü', urun: 'domates' },\n];\nlet PARSELLER = [];\ntry {\n  PARSELLER = ($('Parsel topla').first().json.parseller || []).filter((r) => r && r.parsel_no != null);\n} catch (e) { /* düğüm yoksa yedeğe düş */ }\nif (!PARSELLER.length) PARSELLER = YEDEK_PARSELLER;\nconst PARSEL = Object.fromEntries(PARSELLER.map((r) => [Number(r.parsel_no), r]));\nconst KAYITLI_PARSELLER = Object.keys(PARSEL).map(Number).sort((a, b) => a - b);\nconst parselEtiketi = (no) => {\n  const r = PARSEL[Number(no)];\n  return r ? `${no} (${[r.parsel_adi, r.urun].filter(Boolean).join(' · ')})` : String(no);\n};\nconst parselListesi = () =>\n  PARSELLER.map((r) => `${r.parsel_no} – ${r.parsel_adi || 'adsız'}${r.urun ? ` (${r.urun})` : ''}`).join(', ');\n\n// \"ev önündeki domatese\" → aday parseller. Türkçe ekleri için kelime başı (önek) eşleştirmesi yapılır.\nfunction parselBul(ifade) {\n  const kelimeler = sadelestir(ifade).replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter(Boolean);\n  const varMi = (w) => kelimeler.some((k) => k.startsWith(w) || (w.length > 3 && k.startsWith(w.slice(0, -1))));\n  return PARSELLER.filter((r) => {\n    const ad = sadelestir(r.parsel_adi).replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/).filter((w) => w.length >= 2);\n    const urun = sadelestir(r.urun).replace(/[^a-z0-9]/g, '');\n    const adUyar = ad.length > 0 && ad.every(varMi);\n    const urunUyar = urun.length >= 3 && varMi(urun);\n    return adUyar || urunUyar;\n  });\n}\n\nconst ETIKET = {\n  ilaclama: '🧪 İlaçlama',\n  gubreleme: '🌱 Gübreleme',\n  sulama: '💧 Sulama',\n  hasat: '🧺 Hasat',\n  diger: '📌 Diğer',\n};\n\n// ---------- Yardımcılar ----------\nconst BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');\n\nfunction sadelestir(metin) {\n  return String(metin ?? '')\n    .toLocaleLowerCase('tr-TR')\n    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');\n}\nconst gg = (t) => t.toFormat('dd.MM.yyyy');\nconst sayi = (n) => Number(n).toLocaleString('tr-TR');\n\n// ---------- Tarih çözümleme (v1.2) ----------\nconst GUNLER = [\n  ['cumartesi', 6], ['pazartesi', 1], ['carsamba', 3], ['persembe', 4],\n  ['sali', 2], ['cuma', 5], ['pazar', 7],\n];\nconst SAYILAR = { bir: 1, iki: 2, uc: 3, dort: 4, bes: 5, alti: 6, yedi: 7, sekiz: 8, dokuz: 9, on: 10 };\nconst AYLAR = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz',\n  'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];\n\nfunction tarihCoz(ifade) {\n  if (ifade == null || String(ifade).trim() === '') return { tarih: BUGUN, varsayilan: true };\n  const s = sadelestir(ifade);\n\n  if (/(evvelsi|onceki) gun/.test(s)) return { tarih: BUGUN.minus({ days: 2 }), varsayilan: false };\n  if (/\\bdun\\b/.test(s)) return { tarih: BUGUN.minus({ days: 1 }), varsayilan: false };\n  if (/\\byarin\\b/.test(s)) return { tarih: BUGUN.plus({ days: 1 }), varsayilan: false };\n\n  const once = s.match(/(\\d+|bir|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on)\\s+gun\\s+once/);\n  if (once) {\n    const n = /\\d+/.test(once[1]) ? Number(once[1]) : SAYILAR[once[1]];\n    return { tarih: BUGUN.minus({ days: n }), varsayilan: false };\n  }\n\n  const ayli = s.match(/(\\d{1,2})\\s+(ocak|subat|mart|nisan|mayis|haziran|temmuz|agustos|eylul|ekim|kasim|aralik)(?:\\s+(\\d{4}))?/);\n  const noktali = s.match(/\\b(\\d{1,2})[./](\\d{1,2})(?:[./](\\d{2,4}))?\\b/);\n  if (ayli || noktali) {\n    const gun = Number((ayli || noktali)[1]);\n    const ay = ayli ? AYLAR.indexOf(ayli[2]) + 1 : Number(noktali[2]);\n    let yil = Number((ayli ? ayli[3] : noktali[3]) || BUGUN.year);\n    if (yil < 100) yil += 2000;\n    const t = DateTime.fromObject({ year: yil, month: ay, day: gun }, { zone: 'Europe/Istanbul' });\n    if (t.isValid) return { tarih: t, varsayilan: false };\n  }\n\n  for (const [ad, no] of GUNLER) {\n    if (s.includes(ad)) {\n      let fark = (BUGUN.weekday - no + 7) % 7;\n      if (fark === 0 && s.includes('gecen')) fark = 7;\n      return { tarih: BUGUN.minus({ days: fark }), varsayilan: false };\n    }\n  }\n\n  // \\bgece\\b: \"geçen\" kelimesindeki \"gece\" ile karışmasın\n  if (/(bugun|sabah|ogle|aksam|\\bgece\\b|az once|simdi|demin)/.test(s)) {\n    return { tarih: BUGUN, varsayilan: false };\n  }\n  return { tarih: null, varsayilan: false };\n}\n\n// ---------- Birim standartlaştırma (v3.1) ----------\n// Ajan bazen çiftçinin kelimesini aynen yazıyor (\"800 kilo\"). Defterde tek tip birim olsun.\nconst BIRIMLER = {\n  kg: ['kg', 'kilo', 'kilogram', 'kilogr', 'kgr'],\n  g: ['g', 'gr', 'gram', 'grm'],\n  ton: ['ton'],\n  l: ['l', 'lt', 'litre', 'liter'],\n  ml: ['ml', 'mililitre', 'mililiter', 'cc'],\n  'çuval': ['cuval', 'cuvallar'],\n  kasa: ['kasa', 'kasalar'],\n  adet: ['adet', 'tane'],\n  dakika: ['dk', 'dakika'],\n  saat: ['saat', 'sa'],\n};\nfunction birimDuzelt(b) {\n  if (b == null || String(b).trim() === '') return b ?? null;\n  const k = sadelestir(b).replace(/[^a-z]/g, '');\n  for (const [std, esler] of Object.entries(BIRIMLER)) if (esler.includes(k)) return std;\n  return String(b).trim(); // Tanımadığımız birimi olduğu gibi bırak\n}\n\n// ---------- İlaç kataloğu ve bulanık eşleştirme (v3.0) ----------\nconst katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);\nconst defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih);\n\n// \"TEST-B\", \"test b\", \"Test B\" → \"testb\"\nconst anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');\n\nfunction mesafe(a, b) {\n  // Levenshtein: bir kelimeyi diğerine çevirmek için gereken en az harf değişikliği\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n  }\n  return d[a.length][b.length];\n}\n\n// Döner: katalog satırı veya null. Kısa adlarda tam eşleşme, uzun adlarda 1-2 harf hata payı.\nfunction ilacBul(duyulan) {\n  const k = anahtar(duyulan);\n  if (!k) return null;\n  let enIyi = null;\n  let enAz = Infinity;\n  for (const r of katalog) {\n    const m = mesafe(k, anahtar(r.ilac_adi));\n    if (m < enAz) { enAz = m; enIyi = r; }\n  }\n  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;\n  return enIyi && enAz <= esik ? enIyi : null;\n}\n\n// ---------- Ajan cevabını çöz (v2.1) ----------\nconst girdi = $('Karar ver').first().json;\nconst ajan = $('Ayristirici Ajan').first().json;\nconst parcalar = Array.isArray(ajan?.content?.parts) ? ajan.content.parts : [];\nconst cevap =\n  parcalar.map((p) => p?.text || '').join('\\n').trim() ||\n  ajan?.text ||\n  (typeof ajan?.content === 'string' ? ajan.content : '');\n\nlet kayit;\ntry {\n  const metin = String(cevap);\n  const ilk = metin.indexOf('{');\n  const son = metin.lastIndexOf('}');\n  kayit = JSON.parse(ilk >= 0 && son > ilk ? metin.slice(ilk, son + 1) : metin);\n} catch (e) {\n  return {\n    json: {\n      hata: true,\n      ham_metin: girdi.ham_metin,\n      kaynak: girdi.kaynak,\n      chat_id: girdi.chat_id,\n      ham_cevap: cevap,\n      durum: 'hata',\n      hafizaya_yaz: false,\n      ozet: '⚠️ Mesajını tam anlayamadım. Biraz daha açık şekilde tekrar söyler misin?',\n    },\n  };\n}\n\nconst islemler = Array.isArray(kayit.islemler) ? kayit.islemler : [];\nconst engelleyici = []; // Kayıt eksik sayılır, düzeltme istenir\nconst notlar = [];      // Kayıt yine onaya sunulur, ama çiftçi bilgilendirilir\n\n// ---------- 1. tur: tarih ve ilaç eşleştirme ----------\nfor (const i of islemler) {\n  i.birim = birimDuzelt(i.birim);\n  if (i.parsel_no == null && i.parsel_adi_duyulan) {\n    const adaylar = parselBul(i.parsel_adi_duyulan);\n    if (adaylar.length === 1) {\n      i.parsel_no = Number(adaylar[0].parsel_no);\n      i._parselKaynak = i.parsel_adi_duyulan;\n    } else if (adaylar.length > 1) {\n      i._parselBelirsiz = adaylar.map((r) => parselEtiketi(r.parsel_no)).join(' mi, ') + ' mi?';\n    } else {\n      i._parselBilinmiyor = true;\n    }\n  }\n  const { tarih, varsayilan } = tarihCoz(i.tarih_ifadesi);\n  i._tarih = tarih;\n  i._varsayilan = varsayilan;\n  i.tarih = tarih ? tarih.toISODate() : null;\n\n  if (i.ilac_adi_duyulan) {\n    const r = ilacBul(i.ilac_adi_duyulan);\n    i.ilac_adi_katalog = r ? r.ilac_adi : null;\n    i.bekleme_suresi_gun = r ? Number(r.bekleme_suresi_gun) : null;\n  }\n  if (i.islem_tipi === 'ilaclama' && tarih && i.bekleme_suresi_gun != null) {\n    i.guvenli_hasat = tarih.plus({ days: i.bekleme_suresi_gun }).toISODate();\n  }\n}\n\n// Bir parselin en erken güvenli hasat tarihi: defterdeki onaylı ilaçlamalar + bu mesajdaki ilaçlamalar\nfunction parselGuvenliHasat(parselNo) {\n  const adaylar = [\n    ...defter.map((r) => ({ parsel_no: r.parsel_no, tarih: r.tarih, ilac: r.ilac_adi })),\n    ...islemler\n      .filter((i) => i.islem_tipi === 'ilaclama' && i.tarih)\n      .map((i) => ({ parsel_no: i.parsel_no, tarih: i.tarih, ilac: i.ilac_adi_katalog || i.ilac_adi_duyulan })),\n  ];\n  let enGec = null;\n  const bilinmeyen = []; // Katalogda olmayan ilaçla yapılmış ilaçlamalar: bekleme süresi doğrulanamaz\n  for (const a of adaylar) {\n    if (Number(a.parsel_no) !== Number(parselNo)) continue;\n    const r = ilacBul(a.ilac);\n    if (!r) {\n      bilinmeyen.push({ ilac: a.ilac || '(adı yok)', tarih: a.tarih });\n      continue;\n    }\n    const t = DateTime.fromISO(String(a.tarih), { zone: 'Europe/Istanbul' })\n      .startOf('day')\n      .plus({ days: Number(r.bekleme_suresi_gun) || 0 });\n    if (t.isValid && (!enGec || t > enGec.tarih)) enGec = { tarih: t, ilac: r.ilac_adi, ilaclama: a.tarih };\n  }\n  return { enGec, bilinmeyen };\n}\n\n// ---------- 2. tur: özet satırları ve kontroller ----------\nconst satirlar = islemler.map((i) => {\n  const parca = [];\n  const parsel =\n    i.parsel_no != null ? parselEtiketi(i.parsel_no) : i.parsel_adi_duyulan ? `\"${i.parsel_adi_duyulan}\"` : '❔';\n  parca.push(`${ETIKET[i.islem_tipi] || i.islem_tipi} – Parsel ${parsel}`);\n  if (i._parselKaynak) parca.push(`   (\"${i._parselKaynak}\" → Parsel ${i.parsel_no} olarak anladım)`);\n  if (i._parselBelirsiz) engelleyici.push(`⚠️ \"${i.parsel_adi_duyulan}\" birden fazla parsele uyuyor: Parsel ${i._parselBelirsiz}`);\n  if (i._parselBilinmiyor) engelleyici.push(`⚠️ \"${i.parsel_adi_duyulan}\" hangi parsel, anlayamadım. Kayıtlı parsellerin: ${parselListesi()}.`);\n\n  // Tarih\n  if (i._varsayilan) parca.push(`   Tarih: bugün (${gg(i._tarih)}) – tarih söylenmedi`);\n  else if (i._tarih) parca.push(`   Tarih: ${i.tarih_ifadesi} (${gg(i._tarih)})`);\n  else {\n    parca.push(`   Tarih: ${i.tarih_ifadesi} (❔ tarih anlaşılamadı)`);\n    engelleyici.push(`⚠️ \"${i.tarih_ifadesi}\" ifadesinden tarihi çıkaramadım (ör. \"dün\", \"pazartesi\" ya da \"15 Aralık\" diyebilirsin).`);\n  }\n\n  // İlaç\n  if (i.islem_tipi === 'ilaclama' || i.ilac_adi_duyulan) {\n    if (!i.ilac_adi_duyulan) parca.push('   İlaç: ❔');\n    else if (i.ilac_adi_katalog) {\n      const farkli = sadelestir(i.ilac_adi_duyulan).trim() !== sadelestir(i.ilac_adi_katalog).trim();\n      parca.push(`   İlaç: ${i.ilac_adi_katalog}${farkli ? ` (\"${i.ilac_adi_duyulan}\" olarak duydum)` : ''}`);\n    } else {\n      parca.push(`   İlaç: ${i.ilac_adi_duyulan} (katalogda yok)`);\n      notlar.push(`⚠️ \"${i.ilac_adi_duyulan}\" ilaç kataloğunda yok, bekleme süresini hesaplayamadım. Lütfen ürün etiketini kontrol et.`);\n    }\n  }\n\n  // Miktar\n  if (i.miktar != null || ['ilaclama', 'gubreleme', 'hasat'].includes(i.islem_tipi)) {\n    parca.push(`   Miktar: ${i.miktar != null ? `${sayi(i.miktar)} ${i.birim || ''}`.trim() : '❔'}`);\n  }\n\n  // Parsel kayıtlı mı?\n  if (i.parsel_no != null && !KAYITLI_PARSELLER.includes(Number(i.parsel_no))) {\n    engelleyici.push(`⚠️ ${i.parsel_no} numaralı parsel kayıtlı değil. Kayıtlı parsellerin: ${parselListesi()}.`);\n  }\n\n  // İlaçlama → güvenli hasat tarihi\n  if (i.islem_tipi === 'ilaclama' && i.guvenli_hasat) {\n    const t = DateTime.fromISO(i.guvenli_hasat, { zone: 'Europe/Istanbul' });\n    parca.push(`   🛡️ En erken güvenli hasat: ${gg(t)} (bekleme süresi ${i.bekleme_suresi_gun} gün)`);\n  }\n\n  // Hasat → bekleme süresi doldu mu?\n  if (i.islem_tipi === 'hasat' && i.parsel_no != null && i._tarih) {\n    const { enGec: g, bilinmeyen } = parselGuvenliHasat(i.parsel_no);\n    if (g && i._tarih < g.tarih) {\n      i.bekleme_uyuldu = 'hayir';\n      const kalan = Math.round(g.tarih.diff(i._tarih, 'days').days);\n      notlar.push(\n        `🚫 DİKKAT: Parsel ${i.parsel_no} için bekleme süresi DOLMADI!\\n` +\n        `   Son ilaçlama: ${g.ilac} (${gg(DateTime.fromISO(String(g.ilaclama)))})\\n` +\n        `   En erken güvenli hasat: ${gg(g.tarih)} → ${kalan} gün daha beklemelisin.\\n` +\n        '   (Karar destek bilgisidir; ürün etiketi esastır.)'\n      );\n    } else if (bilinmeyen.length) {\n      // Bilinen ilaçlar açısından sorun yok ama katalogda olmayan ilaç var: \"güvenli\" deme\n      i.bekleme_uyuldu = 'bilinmiyor';\n      const liste = bilinmeyen.map((b) => `\"${b.ilac}\" (${gg(DateTime.fromISO(String(b.tarih)))})`).join(', ');\n      notlar.push(\n        `⚠️ Parsel ${i.parsel_no} için bekleme süresini doğrulayamadım: ${liste} ilaç kataloğunda yok.\\n` +\n        '   Hasattan önce bu ürünlerin etiketindeki bekleme süresini kontrol et.'\n      );\n    } else if (g) {\n      i.bekleme_uyuldu = 'evet';\n      parca.push(`   ✅ Bekleme süresi dolmuş (en erken güvenli hasat: ${gg(g.tarih)}).`);\n    } else {\n      i.bekleme_uyuldu = 'evet';\n      parca.push('   ✅ Bu parselde kayıtlı bir ilaçlama yok.');\n    }\n  }\n  return parca.join('\\n');\n});\n\n// ---------- Özet ve durum ----------\nlet ozet;\nlet durum = 'yok'; // eksik | onay_bekliyor | yok\nif (kayit.niyet === 'kayit' && satirlar.length > 0) {\n  ozet = '📝 Anladığım:\\n\\n' + satirlar.join('\\n\\n');\n  if (engelleyici.length) ozet += '\\n\\n' + engelleyici.join('\\n');\n  if (notlar.length) ozet += '\\n\\n' + notlar.join('\\n\\n');\n\n  if (kayit.sorulacak_soru) {\n    durum = 'eksik';\n    ozet += `\\n\\n❓ ${kayit.sorulacak_soru}`;\n  } else if (engelleyici.length) {\n    durum = 'eksik';\n    ozet += '\\n\\n❓ Uyarıdaki bilgiyi düzeltip tekrar söyler misin?';\n  } else {\n    durum = 'onay_bekliyor';\n    const riskli = islemler.some((i) => i.bekleme_uyuldu === 'hayir');\n    ozet += riskli ? '\\n\\n💾 Bu uyarıya rağmen kaydedeyim mi?' : '\\n\\n💾 Kaydedeyim mi?';\n  }\n} else if (kayit.niyet === 'soru') {\n  ozet = '🔎 Bunu bir soru olarak anladım. Sorgulama özelliği yakında eklenecek.';\n} else if (kayit.niyet === 'duzeltme') {\n  ozet = '✏️ Bunu bir düzeltme olarak anladım. Düzeltme özelliği yakında eklenecek.';\n} else {\n  ozet =\n    '👋 Merhaba! Tarlada yaptığın işi sesli ya da yazılı anlatabilirsin.\\n' +\n    'Örnek: \"Bugün 2 numaralı parsele 500 gram TEST-A attım.\"';\n}\n\n// Geçici alanları temizle (hafızaya yalnızca düz veri yazılsın)\nfor (const i of islemler) { delete i._tarih; delete i._varsayilan; delete i._parselKaynak; delete i._parselBelirsiz; delete i._parselBilinmiyor; }\n\nconst kayitJson = JSON.stringify({\n  ...kayit,\n  islemler,\n  birikmis_metin: girdi.ajan_metni,\n  kaynak: girdi.kaynak,\n});\n\nreturn {\n  json: {\n    ...kayit,\n    islemler,\n    ham_metin: girdi.ham_metin,\n    kaynak: girdi.kaynak,\n    chat_id: girdi.chat_id,\n    birikmis_metin: girdi.ajan_metni,\n    kayit_json: kayitJson,\n    uyarilar: engelleyici,\n    notlar,\n    durum,\n    hafizaya_yaz: durum === 'eksik' || durum === 'onay_bekliyor',\n    ozet,\n  },\n};\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        3200,
+        3648,
         -240
       ],
       "id": "14b0723f-4a01-433d-82e5-4bbb0a893382",
@@ -201,7 +201,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        4176,
+        4624,
         48
       ],
       "id": "5a80cd87-b47e-46b4-90eb-5f0592672d4f",
@@ -245,7 +245,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// n8n Code düğümü: \"Karar ver\"\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Botun kısa süreli hafızasına (\"bekleyen\" tablosu) bakıp gelen mesajla ne\n// yapılacağına karar vermek. LLM kullanılmaz; karar tamamen kodla verilir.\n//\n// Rotalar:\n//   ayristir → mesaj Ayrıştırıcı Ajan'a gider (yarım kayıt varsa önceki metinle birleştirilir)\n//   onayla   → onay bekleyen kayıt var ve çiftçi \"evet\" dedi → deftere yaz\n//   iptal    → yarım/onay bekleyen kayıt var ve çiftçi \"hayır / iptal\" dedi → hafızayı sil\n//   bilgi    → çiftçi \"evet/hayır\" dedi ama bekleyen kayıt yok\n//\n// Sürüm: v1 (18.12.2026)\n\nconst ZAMAN_ASIMI_DK = 30; // Bu kadar dakikadan eski yarım kayıt unutulur\n\nconst girdi = $('Metni hazirla').first().json;\nconst chatId = String($('Telegram Trigger').first().json.message.chat.id);\nconst metin = String(girdi.ham_metin || '').trim();\n\n// \"Hafizayi oku\" düğümünün çıktısı: bu sohbete ait bekleyen satır(lar).\n// \"Always Output Data\" açık olduğu için kayıt yoksa boş bir öğe gelir; onu ayıklıyoruz.\nconst satirlar = $input\n  .all()\n  .map((i) => i.json)\n  .filter((r) => r && r.id != null)\n  .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));\n\nlet bekleyen = satirlar[0] || null;\nlet zamanAsimi = false;\nif (bekleyen) {\n  const yasDk = (Date.now() - new Date(bekleyen.updatedAt).getTime()) / 60000;\n  if (yasDk > ZAMAN_ASIMI_DK) {\n    zamanAsimi = true;\n    bekleyen = null; // Eski yarım kayıt yok sayılır; yeni mesaj sıfırdan değerlendirilir\n  }\n}\n\n// Türkçe karakterleri ve emojileri sadeleştir: \"✅ Evet\" → \"evet\"\nconst sade = metin\n  .toLocaleLowerCase('tr-TR')\n  .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n  .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')\n  .replace(/[^a-z0-9\\s]/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim();\nconst kelimeSayisi = sade ? sade.split(' ').length : 0;\nconst kisa = kelimeSayisi > 0 && kelimeSayisi <= 3 && !/\\d/.test(sade);\n\nconst EVET = /\\b(evet|tamam|kaydet|onayla|onayliyorum|olur|dogru|aynen)\\b/;\nconst HAYIR = /\\b(hayir|iptal|vazgec|vazgectim|kaydetme|sil)\\b/;\n\nconst evetMi = kisa && EVET.test(sade) && !HAYIR.test(sade);\nconst hayirMi = kisa && HAYIR.test(sade);\n\nlet rota;\nlet ajanMetni = metin;\n\nif (bekleyen && bekleyen.durum === 'onay_bekliyor' && evetMi) {\n  rota = 'onayla';\n} else if (bekleyen && hayirMi) {\n  rota = 'iptal';\n} else if (!bekleyen && (evetMi || hayirMi)) {\n  rota = 'bilgi';\n} else if (bekleyen) {\n  // Yarım ya da onay bekleyen kayıt + yeni mesaj = birlikte yeniden ayrıştır.\n  // (Ör. \"3'e steril attım\" + \"yarım kilo\"  ya da  \"... 3'e attım\" + \"yok 2 numaraydı\")\n  rota = 'ayristir';\n  ajanMetni = `${bekleyen.birikmis_metin}\\n${metin}`;\n} else {\n  rota = 'ayristir';\n}\n\nreturn [\n  {\n    json: {\n      rota,\n      chat_id: chatId,\n      ham_metin: metin,\n      kaynak: girdi.kaynak,\n      ajan_metni: ajanMetni,\n      bekleyen_var: Boolean(bekleyen),\n      bekleyen_durum: bekleyen ? bekleyen.durum : null,\n      bekleyen_kayit_json: bekleyen ? bekleyen.kayit_json : null,\n      zaman_asimi: zamanAsimi,\n    },\n  },\n];\n"
+        "jsCode": "// n8n Code düğümü: \"Karar ver\"\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Botun kısa süreli hafızasına (\"bekleyen\" tablosu) bakıp gelen mesajla ne\n// yapılacağına karar vermek. LLM kullanılmaz; karar tamamen kodla verilir.\n//\n// Rotalar:\n//   ayristir → mesaj Ayrıştırıcı Ajan'a gider (yarım kayıt varsa önceki metinle birleştirilir)\n//   onayla   → onay bekleyen kayıt var ve çiftçi \"evet\" dedi → deftere yaz\n//   iptal    → yarım/onay bekleyen kayıt var ve çiftçi \"hayır / iptal\" dedi → hafızayı sil\n//   bilgi    → çiftçi \"evet/hayır\" dedi ama bekleyen kayıt yok\n//   rapor    → \"/rapor\", \"/rapor geçen ay\", \"/rapor kasım\" → aylık Üretici Kayıt Defteri (Excel)\n//\n// Sürüm: v2 (21.12.2026)\n//   v2 – /rapor komutu (rapor_ay: yyyy-MM, rapor_ay_adi: \"Aralık 2026\"). Komut ajana gitmez.\n//   v1 – İlk sürüm.\n\nconst ZAMAN_ASIMI_DK = 30; // Bu kadar dakikadan eski yarım kayıt unutulur\n\nconst girdi = $('Metni hazirla').first().json;\nconst chatId = String($('Telegram Trigger').first().json.message.chat.id);\nconst metin = String(girdi.ham_metin || '').trim();\n\n// \"Hafizayi oku\" düğümünün çıktısı: bu sohbete ait bekleyen satır(lar).\n// \"Always Output Data\" açık olduğu için kayıt yoksa boş bir öğe gelir; onu ayıklıyoruz.\nconst satirlar = $input\n  .all()\n  .map((i) => i.json)\n  .filter((r) => r && r.id != null)\n  .sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));\n\nlet bekleyen = satirlar[0] || null;\nlet zamanAsimi = false;\nif (bekleyen) {\n  const yasDk = (Date.now() - new Date(bekleyen.updatedAt).getTime()) / 60000;\n  if (yasDk > ZAMAN_ASIMI_DK) {\n    zamanAsimi = true;\n    bekleyen = null; // Eski yarım kayıt yok sayılır; yeni mesaj sıfırdan değerlendirilir\n  }\n}\n\n// Türkçe karakterleri ve emojileri sadeleştir: \"✅ Evet\" → \"evet\"\nconst sade = metin\n  .toLocaleLowerCase('tr-TR')\n  .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n  .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u')\n  .replace(/[^a-z0-9\\s]/g, ' ')\n  .replace(/\\s+/g, ' ')\n  .trim();\nconst kelimeSayisi = sade ? sade.split(' ').length : 0;\nconst kisa = kelimeSayisi > 0 && kelimeSayisi <= 3 && !/\\d/.test(sade);\n\nconst EVET = /\\b(evet|tamam|kaydet|onayla|onayliyorum|olur|dogru|aynen)\\b/;\nconst HAYIR = /\\b(hayir|iptal|vazgec|vazgectim|kaydetme|sil)\\b/;\n\nconst evetMi = kisa && EVET.test(sade) && !HAYIR.test(sade);\nconst hayirMi = kisa && HAYIR.test(sade);\n\n// ---- /rapor komutu (v2) ----\n// \"/rapor\" → bu ay, \"/rapor geçen ay\" → önceki ay, \"/rapor kasım\" → en son geçen Kasım, \"/rapor 2026-11\"\nconst raporMu = /^(rapor|ukd)\\b/.test(sade) && kelimeSayisi <= 4;\nlet raporAy = null;\nif (raporMu) {\n  const BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('month');\n  const AYLAR = ['ocak', 'subat', 'mart', 'nisan', 'mayis', 'haziran', 'temmuz', 'agustos', 'eylul', 'ekim', 'kasim', 'aralik'];\n  let t = BUGUN;\n  const sayili = sade.match(/(20\\d\\d)\\s+(\\d{1,2})/);\n  const ayAdi = AYLAR.findIndex((a) => new RegExp(`\\\\b${a}`).test(sade));\n  if (/gecen ay|onceki ay/.test(sade)) t = BUGUN.minus({ months: 1 });\n  else if (sayili) t = DateTime.fromObject({ year: Number(sayili[1]), month: Number(sayili[2]), day: 1 }, { zone: 'Europe/Istanbul' });\n  else if (ayAdi >= 0) {\n    t = BUGUN.set({ month: ayAdi + 1 });\n    if (t > BUGUN) t = t.minus({ years: 1 }); // İleride kalan ay → geçen yılın o ayı\n  }\n  if (t.isValid) raporAy = t;\n}\n\nlet rota;\nlet ajanMetni = metin;\n\nif (raporAy) {\n  rota = 'rapor';\n} else if (bekleyen && bekleyen.durum === 'onay_bekliyor' && evetMi) {\n  rota = 'onayla';\n} else if (bekleyen && hayirMi) {\n  rota = 'iptal';\n} else if (!bekleyen && (evetMi || hayirMi)) {\n  rota = 'bilgi';\n} else if (bekleyen) {\n  // Yarım ya da onay bekleyen kayıt + yeni mesaj = birlikte yeniden ayrıştır.\n  // (Ör. \"3'e steril attım\" + \"yarım kilo\"  ya da  \"... 3'e attım\" + \"yok 2 numaraydı\")\n  rota = 'ayristir';\n  ajanMetni = `${bekleyen.birikmis_metin}\\n${metin}`;\n} else {\n  rota = 'ayristir';\n}\n\nreturn [\n  {\n    json: {\n      rota,\n      chat_id: chatId,\n      ham_metin: metin,\n      kaynak: girdi.kaynak,\n      ajan_metni: ajanMetni,\n      bekleyen_var: Boolean(bekleyen),\n      bekleyen_durum: bekleyen ? bekleyen.durum : null,\n      bekleyen_kayit_json: bekleyen ? bekleyen.kayit_json : null,\n      zaman_asimi: zamanAsimi,\n      rapor_ay: raporAy ? raporAy.toFormat('yyyy-MM') : null,\n      rapor_ay_adi: raporAy ? raporAy.setLocale('tr').toFormat('LLLL yyyy') : null,\n    },\n  },\n];\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -358,6 +358,31 @@
               },
               "renameOutput": true,
               "outputKey": "bilgi"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 4
+                },
+                "conditions": [
+                  {
+                    "id": "5c7061b6-170a-4b99-b526-e6ddc46c734d",
+                    "leftValue": "={{ $json.rota }}",
+                    "rightValue": "rapor",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "rapor"
             }
           ]
         },
@@ -400,7 +425,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        3392,
+        3840,
         -224
       ],
       "id": "77365678-0e3e-4349-a1d2-5fad6474f2de",
@@ -483,7 +508,7 @@
       "type": "n8n-nodes-base.dataTable",
       "typeVersion": 1.1,
       "position": [
-        3632,
+        4080,
         -224
       ],
       "id": "800547e8-1ed6-4c4a-9db5-76f0fb32aa4b",
@@ -516,7 +541,7 @@
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.4,
       "position": [
-        3872,
+        4320,
         -16
       ],
       "id": "c5be3517-63e6-401f-9c40-051d8b24e22c",
@@ -556,7 +581,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        4144,
+        4592,
         -208
       ],
       "id": "82e1a01b-6e91-4bbd-9664-7cf9c3382e10",
@@ -787,7 +812,7 @@
       "typeVersion": 1.1,
       "position": [
         1920,
-        224
+        176
       ],
       "id": "a2019fe9-5741-4afb-bf20-741af4bf35c7",
       "name": "Hafizayi sil",
@@ -809,8 +834,8 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        2352,
-        368
+        2192,
+        176
       ],
       "id": "2551cff0-cc2c-43ae-825d-90c8f3770be6",
       "name": "Iptal edildi",
@@ -838,8 +863,8 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        1904,
-        400
+        1920,
+        368
       ],
       "id": "4f149934-7427-4b9d-8663-0c886f6bc04e",
       "name": "Bekleyen yok",
@@ -972,6 +997,152 @@
       "id": "f0814658-0787-49f8-88b9-ad2f7231fb5a",
       "name": "QR gonder",
       "webhookId": "56e872ba-6338-4329-86ab-62914d7dc460",
+      "credentials": {
+        "telegramApi": {
+          "id": "2qA3R36Fd2vumRcF",
+          "name": "Telegram account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "QuZhmOXspnkf7eQe",
+          "mode": "list",
+          "cachedResultName": "parseller",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/QuZhmOXspnkf7eQe"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        3168,
+        -304
+      ],
+      "id": "dbb6cd23-620e-447f-ac25-20bfbfa0b89b",
+      "name": "Parselleri oku",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "parseller",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        3392,
+        -304
+      ],
+      "id": "a0f046e9-5189-4837-a560-accd06354168",
+      "name": "Parsel topla"
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "QuZhmOXspnkf7eQe",
+          "mode": "list",
+          "cachedResultName": "parseller",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/QuZhmOXspnkf7eQe"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1840,
+        608
+      ],
+      "id": "c43cbf65-c762-4c2c-bc42-386d8186faf0",
+      "name": "Rapor parselleri",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "mf9gfEm9lpodxn3h",
+          "mode": "list",
+          "cachedResultName": "islemler",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/mf9gfEm9lpodxn3h"
+        },
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "chat_id",
+              "keyValue": "={{ $('Karar ver').first().json.chat_id }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2080,
+        608
+      ],
+      "id": "7427a512-5c7e-4e26-ac9e-6ce21e6f52b9",
+      "name": "Defterin tamami",
+      "alwaysOutputData": true,
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// n8n Code düğümü: \"Rapor satirlari\"   (iş akışı: 02 - Tarla Asistani, rapor yolu)\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Çiftçinin istediği ayın onaylı kayıtlarını \"Üretici Kayıt Defteri\" satırlarına\n// dönüştürmek. Çıktıdaki her öğe Excel'de bir satır olur (Convert to File → XLSX).\n// Sütun adları Türkçe; Excel'i açan kişi doğrudan okuyabilsin.\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Karar ver          → chat_id, rapor_ay (yyyy-MM), rapor_ay_adi (\"Aralık 2026\")\n//   Defterin tamami    → bu çiftçinin islemler tablosundaki tüm satırları\n//   Rapor parselleri   → parseller tablosu\n//\n// Sürüm: v1 (21.12.2026)\n\nconst BOLGE = { zone: 'Europe/Istanbul' };\nconst karar = $('Karar ver').first().json;\nconst bas = DateTime.fromISO(`${karar.rapor_ay}-01`, BOLGE).startOf('month');\nconst son = bas.endOf('month');\n\nconst PARSEL = Object.fromEntries(\n  $('Rapor parselleri').all().map((i) => i.json).filter((r) => r && r.parsel_no != null)\n    .map((r) => [Number(r.parsel_no), r])\n);\n\nconst ISLEM = { ilaclama: 'İlaçlama', gubreleme: 'Gübreleme', sulama: 'Sulama', hasat: 'Hasat', diger: 'Diğer' };\nconst BEKLEME = { evet: 'Evet', hayir: 'HAYIR – süre dolmadan hasat', bilinmiyor: 'Doğrulanamadı' };\nconst gg = (iso) => {\n  const t = DateTime.fromISO(String(iso || ''), BOLGE);\n  return t.isValid ? t.toFormat('dd.MM.yyyy') : '';\n};\n\nconst kayitlar = $('Defterin tamami')\n  .all()\n  .map((i) => i.json)\n  .filter((r) => r && r.id != null && r.tarih)\n  .filter((r) => {\n    const t = DateTime.fromISO(String(r.tarih), BOLGE);\n    return t.isValid && t >= bas && t <= son;\n  })\n  .sort((a, b) => String(a.tarih).localeCompare(String(b.tarih)) || a.id - b.id);\n\nif (!kayitlar.length) {\n  return [{ json: { Bilgi: `${karar.rapor_ay_adi} döneminde onaylanmış kayıt yok.` } }];\n}\n\nreturn kayitlar.map((r, n) => {\n  const p = PARSEL[Number(r.parsel_no)] || {};\n  return {\n    json: {\n      'Sıra': n + 1,\n      'Tarih': gg(r.tarih),\n      'Parsel No': r.parsel_no ?? '',\n      'Parsel Adı': p.parsel_adi || '',\n      'Ürün': p.urun || '',\n      'İşlem': ISLEM[r.islem_tipi] || r.islem_tipi || '',\n      'Kullanılan Ürün (İlaç/Gübre)': r.ilac_adi || '',\n      'Miktar': r.miktar ?? '',\n      'Birim': r.birim || '',\n      'En Erken Güvenli Hasat': r.islem_tipi === 'ilaclama' ? gg(r.guvenli_hasat) || 'Katalogda yok' : '',\n      'Bekleme Süresine Uyuldu mu': r.islem_tipi === 'hasat' ? BEKLEME[r.bekleme_uyuldu] || '' : '',\n      'Parti No': r.parti_no || '',\n      'Kayıt Şekli': r.kaynak === 'ses' ? 'Sesli' : r.kaynak === 'yazi' ? 'Yazılı' : '',\n      'Çiftçinin Beyanı': String(r.ham_metin || '').replace(/\\s*\\n\\s*/g, ' / '),\n    },\n  };\n});\n"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2304,
+        608
+      ],
+      "id": "6aebde16-756b-4257-9f64-e183a5271079",
+      "name": "Rapor satirlari"
+    },
+    {
+      "parameters": {
+        "operation": "xlsx",
+        "options": {
+          "fileName": "=Tarla-Defteri-{{ $('Karar ver').first().json.rapor_ay }}.xlsx",
+          "headerRow": true,
+          "sheetName": "={{ $('Karar ver').first().json.rapor_ay_adi }}"
+        }
+      },
+      "type": "n8n-nodes-base.convertToFile",
+      "typeVersion": 1.2,
+      "position": [
+        2528,
+        608
+      ],
+      "id": "5e89ffcc-4870-44bc-8fa1-ae54942cc1ac",
+      "name": "Excel'e cevir"
+    },
+    {
+      "parameters": {
+        "operation": "sendDocument",
+        "chatId": "={{ $('Telegram Trigger').item.json.message.chat.id }}",
+        "binaryData": true,
+        "additionalFields": {
+          "caption": "=📒 Üretici Kayıt Defteri – {{ $('Karar ver').first().json.rapor_ay_adi }} {{ $('Rapor satirlari').all().length }} satır"
+        }
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2752,
+        608
+      ],
+      "id": "c28e65b9-b294-4a83-a3ab-125478a52127",
+      "name": "Raporu gonder",
+      "webhookId": "9ff5e982-c8a4-45d6-adac-5aa0ded357db",
       "credentials": {
         "telegramApi": {
           "id": "2qA3R36Fd2vumRcF",
@@ -1117,6 +1288,13 @@
             "type": "main",
             "index": 0
           }
+        ],
+        [
+          {
+            "node": "Rapor parselleri",
+            "type": "main",
+            "index": 0
+          }
         ]
       ]
     },
@@ -1248,7 +1426,7 @@
       "main": [
         [
           {
-            "node": "Kaydi coz ve ozetle",
+            "node": "Parselleri oku",
             "type": "main",
             "index": 0
           }
@@ -1276,6 +1454,72 @@
           }
         ]
       ]
+    },
+    "Parselleri oku": {
+      "main": [
+        [
+          {
+            "node": "Parsel topla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsel topla": {
+      "main": [
+        [
+          {
+            "node": "Kaydi coz ve ozetle",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rapor parselleri": {
+      "main": [
+        [
+          {
+            "node": "Defterin tamami",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Defterin tamami": {
+      "main": [
+        [
+          {
+            "node": "Rapor satirlari",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rapor satirlari": {
+      "main": [
+        [
+          {
+            "node": "Excel'e cevir",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Excel'e cevir": {
+      "main": [
+        [
+          {
+            "node": "Raporu gonder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -1283,7 +1527,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "d138569c-782c-49a1-b4e5-8dd1071373fb",
+  "versionId": "1eeffb04-5154-4a5b-a460-c5efd57162eb",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"

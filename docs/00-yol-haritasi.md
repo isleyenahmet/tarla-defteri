@@ -56,8 +56,16 @@
   - Yeni iş akışı `04 - Parti Sayfasi`: Webhook GET /webhook/parti?no=… → Partiyi bul → Gecmisi oku → Gecmisi topla → Sayfayi olustur [src/n8n/parti_sayfasi.js] → Respond to Webhook (text/html; utf-8)
   - Test: erken hasat (P2, 800 kg) → QR telefonda okutuldu → "Ürün Pasaportu" kırmızı rozetle açıldı ✅
   - Not: ngrok ücretsiz planda tarayıcıdan ilk girişte uyarı sayfası çıkar ("Visit Site"); gerçek kullanımda kendi alan adı gerekir
-  - Küçük iyileştirme adayı: birim normalizasyonu ("kilo" → "kg")
-- [ ] 2.8 Aylık ÜKD raporu
+- [x] 2.7b İyileştirmeler – 21.12.2026
+  - Birim standartlaştırma (kod v3.1): kilo→kg, gram→g, litre→l, çuval, tane→adet
+  - Data Table `parseller` (parsel_no, parsel_adi, urun, alan_dekar); 02/03/04 akışlarına "Parselleri oku → Parsel topla"
+  - Kod v3.2: parsel adı/ürünle anlatım çözülüyor ("ev önündeki domates" → Parsel 3), belirsizse soruluyor; sabah raporu v2 ve parti sayfası v2 parsel adlarını gösteriyor
+  - Not: 19.12 tarihli eski hasat kaydında birim "kilo" kaldı (yeni kayıtlar "kg")
+- [x] 2.8 Aylık ÜKD raporu – 21.12.2026
+  - `/rapor`, `/rapor geçen ay`, `/rapor kasım`, `/rapor 2026-11` → Karar ver v2 tanır (ajana gitmez)
+  - Rota → rapor: Rapor parselleri → Defterin tamami (Execute Once) → Rapor satirlari [src/n8n/rapor_satirlari.js] → Excel'e cevir (Convert to XLSX) → Raporu gonder (Telegram Send Document)
+  - Test: Tarla-Defteri-2026-12.xlsx, sayfa "Aralık 2026", 14 Türkçe sütun, 5 kayıt (beyan sütunu dahil) ✅
+  - İsteğe bağlı ek: her ayın 1'inde "/rapor yazarak defterini alabilirsin" hatırlatması (03 akışına ikinci zamanlayıcı)
 - [ ] 2.9 (Bonus) İlaç kutusu karekodu / etiket fotoğrafından ilaç tanıma
 
 ## Faz 3 – Test ve sunum

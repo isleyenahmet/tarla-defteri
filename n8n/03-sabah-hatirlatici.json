@@ -108,12 +108,12 @@
     },
     {
       "parameters": {
-        "jsCode": "// n8n Code düğümü: \"Sabah raporu\"   (iş akışı: 03 - Sabah Hatirlatici)\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Her sabah, her çiftçi (chat_id) için parsellerin hasat durumunu hesaplayıp\n// Telegram'a gidecek mesajı hazırlamak. Hesap tamamen kodla yapılır (LLM yok).\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Katalog topla → ilac_katalogu tablosu (json.katalog)\n//   Defter topla  → tüm onaylı ilaçlama kayıtları (json.defter)\n//\n// Çıktı: her çiftçi için bir öğe → { chat_id, mesaj }\n//\n// Sürüm: v1 (18.12.2026)\n\n// Şimdilik sabit; ileride \"parseller\" tablosundan okunacak.\nconst PARSELLER = [1, 2, 3];\n\nconst BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');\nconst gg = (t) => t.toFormat('dd.MM.yyyy');\n\nconst katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);\nconst defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih && r.chat_id);\n\n// ---- Bulanık ilaç eşleştirme (ayristir_ve_ozetle.js ile aynı mantık) ----\nfunction sadelestir(metin) {\n  return String(metin ?? '')\n    .toLocaleLowerCase('tr-TR')\n    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');\n}\nconst anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');\nfunction mesafe(a, b) {\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n  }\n  return d[a.length][b.length];\n}\nfunction ilacBul(duyulan) {\n  const k = anahtar(duyulan);\n  if (!k) return null;\n  let enIyi = null;\n  let enAz = Infinity;\n  for (const r of katalog) {\n    const m = mesafe(k, anahtar(r.ilac_adi));\n    if (m < enAz) { enAz = m; enIyi = r; }\n  }\n  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;\n  return enIyi && enAz <= esik ? enIyi : null;\n}\n\n// ---- Bir çiftçinin bir parseli için durum ----\nfunction parselDurumu(kayitlar, parselNo) {\n  let enGec = null;\n  const bilinmeyen = [];\n  for (const r of kayitlar) {\n    if (Number(r.parsel_no) !== Number(parselNo)) continue;\n    const k = ilacBul(r.ilac_adi);\n    const ilaclama = DateTime.fromISO(String(r.tarih), { zone: 'Europe/Istanbul' }).startOf('day');\n    if (!ilaclama.isValid) continue;\n    if (!k) {\n      bilinmeyen.push(`\"${r.ilac_adi || 'adı yok'}\" (${gg(ilaclama)})`);\n      continue;\n    }\n    const t = ilaclama.plus({ days: Number(k.bekleme_suresi_gun) || 0 });\n    if (!enGec || t > enGec.tarih) enGec = { tarih: t, ilac: k.ilac_adi };\n  }\n\n  if (enGec && enGec.tarih > BUGUN) {\n    const kalan = Math.round(enGec.tarih.diff(BUGUN, 'days').days);\n    let satir = `🔴 Parsel ${parselNo}: ${kalan} gün daha bekle (en erken hasat: ${gg(enGec.tarih)} – ${enGec.ilac})`;\n    if (bilinmeyen.length) satir += `\\n     ⚠️ Ayrıca doğrulanamayan: ${bilinmeyen.join(', ')}`;\n    return { satir, sira: 1 };\n  }\n  if (bilinmeyen.length) {\n    return { satir: `🟡 Parsel ${parselNo}: bekleme süresi doğrulanamadı – ${bilinmeyen.join(', ')} katalogda yok`, sira: 2 };\n  }\n  if (enGec && enGec.tarih.hasSame(BUGUN, 'day')) {\n    return { satir: `🎉 Parsel ${parselNo}: BUGÜNDEN İTİBAREN hasada uygun! (${enGec.ilac} bekleme süresi doldu)`, sira: 0 };\n  }\n  if (enGec) {\n    return { satir: `🟢 Parsel ${parselNo}: hasada uygun (bekleme süresi ${gg(enGec.tarih)} tarihinde doldu)`, sira: 3 };\n  }\n  return { satir: `⚪ Parsel ${parselNo}: kayıtlı ilaçlama yok`, sira: 4 };\n}\n\n// ---- Her çiftçi için bir mesaj ----\nconst ciftciler = [...new Set(defter.map((r) => String(r.chat_id)))];\n\nreturn ciftciler.map((chatId) => {\n  const kayitlar = defter.filter((r) => String(r.chat_id) === chatId);\n  const durumlar = PARSELLER.map((p) => parselDurumu(kayitlar, p)).sort((a, b) => a.sira - b.sira);\n  const mesaj =\n    `☀️ Günaydın! Tarla durumu – ${gg(BUGUN)}\\n\\n` +\n    durumlar.map((d) => d.satir).join('\\n') +\n    '\\n\\n(Karar destek bilgisidir; ürün etiketi esastır.)';\n  return { json: { chat_id: chatId, mesaj } };\n});\n"
+        "jsCode": "// n8n Code düğümü: \"Sabah raporu\"   (iş akışı: 03 - Sabah Hatirlatici)\n// Mod: Run Once for All Items  |  Dil: JavaScript\n//\n// Görevi: Her sabah, her çiftçi (chat_id) için parsellerin hasat durumunu hesaplayıp\n// Telegram'a gidecek mesajı hazırlamak. Hesap tamamen kodla yapılır (LLM yok).\n//\n// Girdiler (düğüm adlarıyla okunur):\n//   Katalog topla → ilac_katalogu tablosu (json.katalog)\n//   Defter topla  → tüm onaylı ilaçlama kayıtları (json.defter)\n//   Parsel topla  → parseller tablosu (json.parseller)\n//\n// Çıktı: her çiftçi için bir öğe → { chat_id, mesaj }\n//\n// Sürüm: v2 (21.12.2026)\n//   v2 – Parseller \"parseller\" tablosundan (Parsel topla); satırlarda parsel adı ve ürün yazıyor.\n//   v1 – İlk sürüm.\n\nconst YEDEK_PARSELLER = [\n  { parsel_no: 1, parsel_adi: 'Yukarı bahçe', urun: 'elma' },\n  { parsel_no: 2, parsel_adi: 'Dere kenarı', urun: 'patates' },\n  { parsel_no: 3, parsel_adi: 'Ev önü', urun: 'domates' },\n];\nlet PARSEL_TABLOSU = [];\ntry {\n  PARSEL_TABLOSU = ($('Parsel topla').first().json.parseller || []).filter((r) => r && r.parsel_no != null);\n} catch (e) { /* düğüm yoksa yedeğe düş */ }\nif (!PARSEL_TABLOSU.length) PARSEL_TABLOSU = YEDEK_PARSELLER;\nconst PARSELLER = PARSEL_TABLOSU.map((r) => Number(r.parsel_no)).sort((a, b) => a - b);\nconst PARSEL = Object.fromEntries(PARSEL_TABLOSU.map((r) => [Number(r.parsel_no), r]));\nconst ad = (no) => {\n  const r = PARSEL[no];\n  return r ? `Parsel ${no} (${[r.parsel_adi, r.urun].filter(Boolean).join(' · ')})` : `Parsel ${no}`;\n};\n\nconst BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');\nconst gg = (t) => t.toFormat('dd.MM.yyyy');\n\nconst katalog = ($('Katalog topla').first().json.katalog || []).filter((r) => r && r.ilac_adi);\nconst defter = ($('Defter topla').first().json.defter || []).filter((r) => r && r.tarih && r.chat_id);\n\n// ---- Bulanık ilaç eşleştirme (ayristir_ve_ozetle.js ile aynı mantık) ----\nfunction sadelestir(metin) {\n  return String(metin ?? '')\n    .toLocaleLowerCase('tr-TR')\n    .replace(/ç/g, 'c').replace(/ğ/g, 'g').replace(/ı/g, 'i')\n    .replace(/ö/g, 'o').replace(/ş/g, 's').replace(/ü/g, 'u');\n}\nconst anahtar = (ad) => sadelestir(ad).replace(/[^a-z0-9]/g, '');\nfunction mesafe(a, b) {\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n    }\n  }\n  return d[a.length][b.length];\n}\nfunction ilacBul(duyulan) {\n  const k = anahtar(duyulan);\n  if (!k) return null;\n  let enIyi = null;\n  let enAz = Infinity;\n  for (const r of katalog) {\n    const m = mesafe(k, anahtar(r.ilac_adi));\n    if (m < enAz) { enAz = m; enIyi = r; }\n  }\n  const esik = k.length <= 4 ? 0 : k.length <= 8 ? 1 : 2;\n  return enIyi && enAz <= esik ? enIyi : null;\n}\n\n// ---- Bir çiftçinin bir parseli için durum ----\nfunction parselDurumu(kayitlar, parselNo) {\n  let enGec = null;\n  const bilinmeyen = [];\n  for (const r of kayitlar) {\n    if (Number(r.parsel_no) !== Number(parselNo)) continue;\n    const k = ilacBul(r.ilac_adi);\n    const ilaclama = DateTime.fromISO(String(r.tarih), { zone: 'Europe/Istanbul' }).startOf('day');\n    if (!ilaclama.isValid) continue;\n    if (!k) {\n      bilinmeyen.push(`\"${r.ilac_adi || 'adı yok'}\" (${gg(ilaclama)})`);\n      continue;\n    }\n    const t = ilaclama.plus({ days: Number(k.bekleme_suresi_gun) || 0 });\n    if (!enGec || t > enGec.tarih) enGec = { tarih: t, ilac: k.ilac_adi };\n  }\n\n  if (enGec && enGec.tarih > BUGUN) {\n    const kalan = Math.round(enGec.tarih.diff(BUGUN, 'days').days);\n    let satir = `🔴 ${ad(parselNo)}: ${kalan} gün daha bekle (en erken hasat: ${gg(enGec.tarih)} – ${enGec.ilac})`;\n    if (bilinmeyen.length) satir += `\\n     ⚠️ Ayrıca doğrulanamayan: ${bilinmeyen.join(', ')}`;\n    return { satir, sira: 1 };\n  }\n  if (bilinmeyen.length) {\n    return { satir: `🟡 ${ad(parselNo)}: bekleme süresi doğrulanamadı – ${bilinmeyen.join(', ')} katalogda yok`, sira: 2 };\n  }\n  if (enGec && enGec.tarih.hasSame(BUGUN, 'day')) {\n    return { satir: `🎉 ${ad(parselNo)}: BUGÜNDEN İTİBAREN hasada uygun! (${enGec.ilac} bekleme süresi doldu)`, sira: 0 };\n  }\n  if (enGec) {\n    return { satir: `🟢 ${ad(parselNo)}: hasada uygun (bekleme süresi ${gg(enGec.tarih)} tarihinde doldu)`, sira: 3 };\n  }\n  return { satir: `⚪ ${ad(parselNo)}: kayıtlı ilaçlama yok`, sira: 4 };\n}\n\n// ---- Her çiftçi için bir mesaj ----\nconst ciftciler = [...new Set(defter.map((r) => String(r.chat_id)))];\n\nreturn ciftciler.map((chatId) => {\n  const kayitlar = defter.filter((r) => String(r.chat_id) === chatId);\n  const durumlar = PARSELLER.map((p) => parselDurumu(kayitlar, p)).sort((a, b) => a.sira - b.sira);\n  const mesaj =\n    `☀️ Günaydın! Tarla durumu – ${gg(BUGUN)}\\n\\n` +\n    durumlar.map((d) => d.satir).join('\\n') +\n    '\\n\\n(Karar destek bilgisidir; ürün etiketi esastır.)';\n  return { json: { chat_id: chatId, mesaj } };\n});\n"
       },
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [
-        704,
+        1152,
         144
       ],
       "id": "3316a054-329a-4e7f-b316-f0eb1a6a1d5b",
@@ -130,7 +130,7 @@
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
       "position": [
-        928,
+        1360,
         144
       ],
       "id": "d537985a-48cc-4821-a1ee-86157b38c7fc",
@@ -142,6 +142,43 @@
           "name": "Telegram account"
         }
       }
+    },
+    {
+      "parameters": {
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "value": "QuZhmOXspnkf7eQe",
+          "mode": "list",
+          "cachedResultName": "parseller",
+          "cachedResultUrl": "/projects/SooaxAaNkurSE7ol/datatables/QuZhmOXspnkf7eQe"
+        },
+        "returnAll": true
+      },
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        688,
+        144
+      ],
+      "id": "f7f1d003-75c2-458e-9f36-ec440cfd9489",
+      "name": "Parselleri oku",
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "destinationFieldName": "parseller",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        912,
+        144
+      ],
+      "id": "d84e6619-9443-4223-9729-5805642096c3",
+      "name": "Parsel topla"
     }
   ],
   "pinData": {},
@@ -194,7 +231,7 @@
       "main": [
         [
           {
-            "node": "Sabah raporu",
+            "node": "Parselleri oku",
             "type": "main",
             "index": 0
           }
@@ -211,6 +248,28 @@
           }
         ]
       ]
+    },
+    "Parselleri oku": {
+      "main": [
+        [
+          {
+            "node": "Parsel topla",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsel topla": {
+      "main": [
+        [
+          {
+            "node": "Sabah raporu",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "active": true,
@@ -218,7 +277,7 @@
     "executionOrder": "v1",
     "binaryMode": "separate"
   },
-  "versionId": "19d0af2b-2c0c-47e0-83f0-4d4789289674",
+  "versionId": "af4e7cb5-feef-424c-9304-b61ba96a3049",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "0ac2ab263cf7a3ceee48fcb236e01122a1852c30763ebbf90a2586dc9e25ad85"

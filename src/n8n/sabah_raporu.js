@@ -7,13 +7,30 @@
 // Girdiler (düğüm adlarıyla okunur):
 //   Katalog topla → ilac_katalogu tablosu (json.katalog)
 //   Defter topla  → tüm onaylı ilaçlama kayıtları (json.defter)
+//   Parsel topla  → parseller tablosu (json.parseller)
 //
 // Çıktı: her çiftçi için bir öğe → { chat_id, mesaj }
 //
-// Sürüm: v1 (18.12.2026)
+// Sürüm: v2 (21.12.2026)
+//   v2 – Parseller "parseller" tablosundan (Parsel topla); satırlarda parsel adı ve ürün yazıyor.
+//   v1 – İlk sürüm.
 
-// Şimdilik sabit; ileride "parseller" tablosundan okunacak.
-const PARSELLER = [1, 2, 3];
+const YEDEK_PARSELLER = [
+  { parsel_no: 1, parsel_adi: 'Yukarı bahçe', urun: 'elma' },
+  { parsel_no: 2, parsel_adi: 'Dere kenarı', urun: 'patates' },
+  { parsel_no: 3, parsel_adi: 'Ev önü', urun: 'domates' },
+];
+let PARSEL_TABLOSU = [];
+try {
+  PARSEL_TABLOSU = ($('Parsel topla').first().json.parseller || []).filter((r) => r && r.parsel_no != null);
+} catch (e) { /* düğüm yoksa yedeğe düş */ }
+if (!PARSEL_TABLOSU.length) PARSEL_TABLOSU = YEDEK_PARSELLER;
+const PARSELLER = PARSEL_TABLOSU.map((r) => Number(r.parsel_no)).sort((a, b) => a - b);
+const PARSEL = Object.fromEntries(PARSEL_TABLOSU.map((r) => [Number(r.parsel_no), r]));
+const ad = (no) => {
+  const r = PARSEL[no];
+  return r ? `Parsel ${no} (${[r.parsel_adi, r.urun].filter(Boolean).join(' · ')})` : `Parsel ${no}`;
+};
 
 const BUGUN = DateTime.now().setZone('Europe/Istanbul').startOf('day');
 const gg = (t) => t.toFormat('dd.MM.yyyy');
@@ -71,20 +88,20 @@ function parselDurumu(kayitlar, parselNo) {
 
   if (enGec && enGec.tarih > BUGUN) {
     const kalan = Math.round(enGec.tarih.diff(BUGUN, 'days').days);
-    let satir = `🔴 Parsel ${parselNo}: ${kalan} gün daha bekle (en erken hasat: ${gg(enGec.tarih)} – ${enGec.ilac})`;
+    let satir = `🔴 ${ad(parselNo)}: ${kalan} gün daha bekle (en erken hasat: ${gg(enGec.tarih)} – ${enGec.ilac})`;
     if (bilinmeyen.length) satir += `\n     ⚠️ Ayrıca doğrulanamayan: ${bilinmeyen.join(', ')}`;
     return { satir, sira: 1 };
   }
   if (bilinmeyen.length) {
-    return { satir: `🟡 Parsel ${parselNo}: bekleme süresi doğrulanamadı – ${bilinmeyen.join(', ')} katalogda yok`, sira: 2 };
+    return { satir: `🟡 ${ad(parselNo)}: bekleme süresi doğrulanamadı – ${bilinmeyen.join(', ')} katalogda yok`, sira: 2 };
   }
   if (enGec && enGec.tarih.hasSame(BUGUN, 'day')) {
-    return { satir: `🎉 Parsel ${parselNo}: BUGÜNDEN İTİBAREN hasada uygun! (${enGec.ilac} bekleme süresi doldu)`, sira: 0 };
+    return { satir: `🎉 ${ad(parselNo)}: BUGÜNDEN İTİBAREN hasada uygun! (${enGec.ilac} bekleme süresi doldu)`, sira: 0 };
   }
   if (enGec) {
-    return { satir: `🟢 Parsel ${parselNo}: hasada uygun (bekleme süresi ${gg(enGec.tarih)} tarihinde doldu)`, sira: 3 };
+    return { satir: `🟢 ${ad(parselNo)}: hasada uygun (bekleme süresi ${gg(enGec.tarih)} tarihinde doldu)`, sira: 3 };
   }
-  return { satir: `⚪ Parsel ${parselNo}: kayıtlı ilaçlama yok`, sira: 4 };
+  return { satir: `⚪ ${ad(parselNo)}: kayıtlı ilaçlama yok`, sira: 4 };
 }
 
 // ---- Her çiftçi için bir mesaj ----
